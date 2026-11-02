@@ -446,10 +446,16 @@ defineExpose({ focus, selectedBiome });
             />
             <path
               v-for="index in attempt.progress.conflicts"
+              :key="`conflict-halo-${index}`"
+              class="poly-conflict-halo"
+              :d="polygonGeometry.cellPaths[index]"
+              aria-hidden="true"
+            />
+            <path
+              v-for="index in attempt.progress.conflicts"
               :key="`conflict-${index}`"
               class="poly-conflict-outline"
               :d="polygonGeometry.cellPaths[index]"
-              pathLength="100"
               aria-hidden="true"
             />
           </svg>

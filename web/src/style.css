@@ -745,10 +745,20 @@ select {
   stroke-width: 5px;
   stroke-linejoin: round;
   stroke-dasharray: 15 10;
-  filter: drop-shadow(0 0 2px #3b0808) drop-shadow(0 0 4px #ff6a2399);
   vector-effect: non-scaling-stroke;
   pointer-events: none;
   animation: conflict-march 0.6s linear infinite;
+}
+.cell-conflict-outline {
+  filter: drop-shadow(0 0 2px #3b0808) drop-shadow(0 0 4px #ff6a2399);
+}
+.poly-conflict-halo {
+  fill: none;
+  stroke: #3b0808;
+  stroke-width: 8px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
 }
 .poly-label {
   position: absolute;
