@@ -211,6 +211,210 @@ test("wheel notes, cycling, history, pause/reload and replay are persisted", asy
   expect(replay.progress.notes.every((mask) => mask === 0)).toBe(true);
 });
 
+test("fullscreen exposes pause/resume and clearing notes persists without changing values", async ({
+  page,
+  request,
+}) => {
+  const { board } = await openGame(page, request);
+  for (const cell of board.givens.flatMap((value, index) =>
+    value === 0 ? [index] : [],
+  )) {
+    await page.locator(".cell").nth(cell).hover();
+    await page.mouse.wheel(0, -100);
+  }
+  await expect(page.locator(".wheel-note")).not.toHaveCount(0);
+  const values = await page.locator(".cell-value").allTextContents();
+  await page.getByRole("button", { name: "Pause game", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Fullscreen map", exact: true })
+    .click();
+  await expect(page.locator(".atlas-sheet")).toHaveClass(/map-fullscreen/);
+  await page
+    .locator(".map-fullscreen")
+    .getByRole("button", { name: "Resume game", exact: true })
+    .click();
+  await expect(page.locator(".board-meta")).toContainText("READY");
+  await page.evaluate(() => {
+    const removeItem = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function (key: string) {
+      if (key.startsWith("tiwanaku.wheelNotes.")) {
+        Storage.prototype.removeItem = removeItem;
+        throw new DOMException("Browser storage is blocked", "SecurityError");
+      }
+      removeItem.call(this, key);
+    };
+  });
+  await page
+    .locator(".map-fullscreen")
+    .getByRole("button", { name: "Clear all notes", exact: true })
+    .click();
+  await expect(page.locator(".map-fullscreen [role=alert]")).toContainText(
+    "Could not clear notes: Browser storage is blocked",
+  );
+  await expect(page.locator(".wheel-note")).not.toHaveCount(0);
+  await page
+    .locator(".map-fullscreen")
+    .getByRole("button", { name: "Clear all notes", exact: true })
+    .click();
+  await expect(page.locator(".wheel-note")).toHaveCount(0);
+  await expect(page.locator(".map-fullscreen [role=alert]")).toHaveCount(0);
+  expect(await page.locator(".cell-value").allTextContents()).toEqual(values);
+  await expect(page.getByLabel("Total clicks")).toHaveText("0");
+  await page
+    .getByRole("button", { name: "Exit fullscreen", exact: true })
+    .click();
+  await page.reload();
+  await expect(page.locator(".cell")).toHaveCount(9);
+  await expect(page.locator(".wheel-note")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Clear all notes", exact: true }),
+  ).toBeDisabled();
+});
+
+test("hiding or blurring the browser keeps play and elapsed time running", async ({
+  page,
+  request,
+}) => {
+  const { board } = await openGame(page, request);
+  const cell = board.givens.indexOf(0);
+  await page.locator(".cell").nth(cell).click();
+  await page.keyboard.press("1");
+  await expect(page.locator(".board-meta")).toContainText("PLAYING");
+  const pauseRequests: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.url().endsWith("/commands") &&
+      request.postDataJSON()?.type === "PAUSE"
+    )
+      pauseRequests.push(request.url());
+  });
+  const before = await page.getByLabel("Active elapsed time").textContent();
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: true,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("blur"));
+  });
+  await expect(page.getByLabel("Active elapsed time")).not.toHaveText(before!);
+  await expect(page.locator(".board-meta")).toContainText("PLAYING");
+  expect(pauseRequests).toEqual([]);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", {
+      configurable: true,
+      value: false,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.locator(".board-meta")).toContainText("PLAYING");
+  await page.getByRole("button", { name: "Pause game", exact: true }).click();
+  await expect(page.locator(".board-meta")).toContainText("SUSPENDED");
+  expect(pauseRequests).toHaveLength(1);
+});
+
+for (const shape of ["PENTAGON", "TRIANGLE", "HEXAGON"]) {
+  test(`${shape} clues cannot be selected and note bounds stay inside their own polygons at every zoom`, async ({
+    page,
+    request,
+  }) => {
+    const { board } = await openGame(page, request, 3, 3, false, shape);
+    const notes = Object.fromEntries(
+      board.givens.flatMap((value, cell) => (value === 0 ? [[cell, 1]] : [])),
+    );
+    await page.evaluate(
+      ({ id, notes }) =>
+        localStorage.setItem(
+          `tiwanaku.wheelNotes.${id}`,
+          JSON.stringify(notes),
+        ),
+      { id: board.attemptId, notes },
+    );
+    await page.reload();
+    await expect(page.locator(".wheel-note")).toHaveCount(
+      Object.keys(notes).length,
+    );
+    const clue = page.locator(".poly-label.given .cell-value").first();
+    expect(
+      await clue.evaluate((element) => getComputedStyle(element).userSelect),
+    ).toBe("none");
+    const bounds = await clue.boundingBox();
+    expect(bounds).not.toBeNull();
+    await page.mouse.move(bounds!.x, bounds!.y + bounds!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(
+      bounds!.x + bounds!.width,
+      bounds!.y + bounds!.height / 2,
+    );
+    await page.mouse.up();
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(
+      "",
+    );
+
+    async function expectNotesInsideCells() {
+      const contained = await page.locator(".wheel-note").evaluateAll(
+        (elements, polygons) =>
+          elements.map((element) => {
+            const label = element.closest(".poly-label")!;
+            const paths = Array.from(
+              document.querySelectorAll<SVGPathElement>(".poly-cell"),
+            );
+            // Labels exist only for cells with a value or a note; match their center to the path.
+            const labelRect = label.getBoundingClientRect();
+            const center = new DOMPoint(
+              labelRect.x + labelRect.width / 2,
+              labelRect.y + labelRect.height / 2,
+            );
+            const cell = paths.findIndex((path) =>
+              path.isPointInFill(
+                center.matrixTransform(path.getScreenCTM()!.inverse()),
+              ),
+            );
+            if (cell < 0) return false;
+            const rect = element.getBoundingClientRect();
+            const polygon = polygons[cell]!;
+            const matrix = paths[cell].getScreenCTM()!.inverse();
+            return [
+              [rect.left, rect.top],
+              [rect.right, rect.top],
+              [rect.right, rect.bottom],
+              [rect.left, rect.bottom],
+            ].every(([x, y]) => {
+              const point = new DOMPoint(x, y).matrixTransform(matrix);
+              let sign = 0;
+              for (let i = 0; i < polygon.length; i += 2) {
+                const next = (i + 2) % polygon.length;
+                const cross =
+                  (polygon[next] - polygon[i]) * (point.y - polygon[i + 1]) -
+                  (polygon[next + 1] - polygon[i + 1]) * (point.x - polygon[i]);
+                if (Math.abs(cross) < 1e-6) continue;
+                if (sign && Math.sign(cross) !== sign) return false;
+                sign = Math.sign(cross);
+              }
+              return true;
+            });
+          }),
+        board.cellPolygons!,
+      );
+      expect(contained.length).toBeGreaterThan(0);
+      expect(contained.every(Boolean)).toBe(true);
+    }
+    await expectNotesInsideCells();
+    await page
+      .getByRole("button", { name: "Zoom in board", exact: true })
+      .click();
+    await expectNotesInsideCells();
+    await page
+      .getByRole("button", { name: "Fullscreen map", exact: true })
+      .click();
+    await expect(page.locator(".atlas-sheet")).toHaveClass(/map-fullscreen/);
+    await expectNotesInsideCells();
+    await page
+      .getByRole("button", { name: "Exit fullscreen", exact: true })
+      .click();
+  });
+}
+
 for (const committed of [false, true]) {
   test(`keyboard completion reconciles a ${committed ? "committed" : "not received"} lost response`, async ({
     page,

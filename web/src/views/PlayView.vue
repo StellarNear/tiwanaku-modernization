@@ -206,13 +206,13 @@ function restart() {
     void game.restart();
 }
 function visibility() {
-  if (document.hidden) void game.pause();
+  if (!document.hidden) void game.heartbeat();
 }
 function pageHide() {
   void game.pause();
 }
 onMounted(() => {
-  game.playVisible = !document.hidden;
+  game.playVisible = true;
   document.addEventListener("visibilitychange", visibility);
   window.addEventListener("pagehide", pageHide);
 });
@@ -262,23 +262,9 @@ onUnmounted(() => {
         >
           Take control of this game
         </button>
-        <button
-          v-if="game.attempt.status === 'SUSPENDED'"
-          :disabled="!game.connected || !game.ownsEditor || game.outcomeUnknown"
-          @click="game.resume"
-        >
-          Resume game
-        </button>
-        <button
-          v-else-if="game.attempt.status !== 'COMPLETED'"
-          :disabled="boardDisabled"
-          @click="game.pause"
-        >
-          Pause game
-        </button>
       </div>
       <p v-if="game.attempt.status === 'SUSPENDED'">
-        Paused. Resume explicitly; hidden and closed time is not counted.
+        Paused. Resume explicitly; paused and closed time is not counted.
       </p>
       <div class="play-layout">
         <TerrainBoard
@@ -297,6 +283,37 @@ onUnmounted(() => {
           @focus-cell="game.selectedCell = $event"
           @note="game.stepWheelNote"
         >
+          <template #actions="{ fullscreen }">
+            <button
+              v-if="game.attempt.status === 'SUSPENDED'"
+              :disabled="
+                !game.connected || !game.ownsEditor || game.outcomeUnknown
+              "
+              @click="game.resume"
+            >
+              Resume game
+            </button>
+            <button
+              v-else-if="game.attempt.status !== 'COMPLETED'"
+              :disabled="boardDisabled"
+              @click="game.pause"
+            >
+              Pause game
+            </button>
+            <button
+              :disabled="!Object.keys(game.wheelNotes).length"
+              @click="game.clearWheelNotes"
+            >
+              Clear all notes
+            </button>
+            <p
+              v-if="fullscreen && game.errorMessage"
+              class="error"
+              role="alert"
+            >
+              {{ game.errorMessage }}
+            </p>
+          </template>
           <template #hud>
             <dl class="hud" aria-label="Game information">
               <div>
@@ -408,7 +425,8 @@ onUnmounted(() => {
           <p>
             Left/right click changes a value. Mouse wheel over a cell writes a
             note that does not count as a click. Digits enter values; Delete
-            clears; arrows move selection.
+            clears; arrows move selection. Clear all notes removes only
+            mouse-wheel notes, not entered values.
           </p>
         </aside>
       </div>

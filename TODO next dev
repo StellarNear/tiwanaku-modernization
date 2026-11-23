@@ -1,0 +1,13 @@
+1) add a new filter on leaderboard for difficulty setting
+
+2) "TITAN" is considered different than "titan - 20 x12" (i guess the first one is related to old save migrted,  put TITAN (legacy) then)
+
+3) fix text in clue it seems to be selectable (seems not to be in all mode but in pentagons it is and when we select the text dispalyed in cues (the digits) it's ugly)
+
+4) make the bouton resume game present en full screen
+
+5) add a new bouton pour clear all hints displayed (you know the little temp notes numbers displayed with the mouse wheel)
+
+6) those little temps notes are prefectly positioned in square cells, but on pentagones and triangle they are almost on the next cells or on the border can you try finding a better idea to be sure those are IN the concerned cell?
+
+7) do not pause the tgame (timer etc) when we alt tab the browser window

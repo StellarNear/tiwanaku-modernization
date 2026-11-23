@@ -66,6 +66,30 @@ class HistoryServiceTest {
         assertThrows(ApiException.class, () -> history.preview("<properties>", "legacy"));
     }
 
+    @Test void difficultyFiltersComposeWithOtherFiltersAndKeepUnknownMetadataSeparate() {
+        String raw = "TITAN|1000|80";
+        history.importSource(raw, "legacy", history.preview(raw, "legacy").fingerprint(), false);
+        for (String difficulty : new String[]{"EASY", "MEDIUM", "HARD", "EXTREME", "GODLIKE"}) {
+            var puzzle = new HistoryEntry.PuzzleSettings(20, 12, 5, difficulty, "7",
+                    "exact-cover-v1", "organic-minimal-v2", "SQUARE");
+            jdbc.update("""
+                    INSERT INTO history_entries(record_id,map_size,elapsed_millis,player_tag,scoring_version,puzzle_settings_json)
+                    VALUES (?,'20x12',2000,'ABC','unrecorded-v0',?)
+                    """, UUID.randomUUID().toString(), json.write(puzzle));
+            var filtered = history.history("ABC", "20x12", "", "", "time-asc", "SQUARE", difficulty);
+            assertEquals(1, filtered.summary().count());
+            assertEquals(2000, filtered.summary().elapsedSum());
+            assertEquals(difficulty, filtered.entries().getFirst().puzzleSettings().difficulty());
+            assertEquals(0, history.history("XYZ", "", "", "", "date-desc", "", difficulty).summary().count());
+        }
+        var unknown = history.history("", "", "", "", "date-desc", "", "unknown");
+        assertEquals(1, unknown.summary().count());
+        assertEquals("TITAN", unknown.entries().getFirst().mapSize());
+        assertNull(unknown.entries().getFirst().puzzleSettings());
+        assertEquals(6, history.history("", "", "", "", "date-desc", "", "").summary().count());
+        assertThrows(ApiException.class, () -> history.history("", "", "", "", "date-desc", "", "IMPOSSIBLE"));
+    }
+
     @Test void exportRoundTripPreservesAllKnownAndUnknownMetadataAndDoesNotMixScoring() {
         String raw = "SMALL|1000|80;SMALL|2000|60|1793110000000|ABC|10|4";
         var preview = history.preview(raw, "legacy");

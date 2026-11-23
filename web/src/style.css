@@ -553,6 +553,8 @@ select {
   font-weight: 600;
 }
 .cell-value {
+  -webkit-user-select: none;
+  user-select: none;
   display: grid;
   place-items: center;
   /* Explicit equal sides: a thick clue ring must never stretch the circle into an oval. */
@@ -761,6 +763,8 @@ select {
   pointer-events: none;
 }
 .poly-label {
+  -webkit-user-select: none;
+  user-select: none;
   position: absolute;
   z-index: 2;
   display: grid;
@@ -1149,6 +1153,8 @@ select {
   background: #0008;
 }
 .wheel-note {
+  -webkit-user-select: none;
+  user-select: none;
   position: absolute;
   top: 1px;
   right: 3px;
@@ -1163,8 +1169,18 @@ select {
   pointer-events: none;
 }
 .poly-label .wheel-note {
-  top: 4%;
-  right: 4%;
+  /* Keep the entire badge inside the cell's inscribed circle, not its bounding square. */
+  top: 30%;
+  right: 30%;
+  transform: translate(50%, -50%);
+  display: grid;
+  place-items: center;
+  width: calc(var(--cell-size) * 0.28);
+  height: calc(var(--cell-size) * 0.28);
+  font-size: calc(var(--cell-size) * 0.24);
+  background: #fffffff0;
+  border-radius: 50%;
+  text-shadow: none;
 }
 .win-dialog {
   width: min(460px, 92vw);

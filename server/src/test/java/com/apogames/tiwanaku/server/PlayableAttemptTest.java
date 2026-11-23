@@ -230,7 +230,7 @@ class PlayableAttemptTest {
     }
 
     @Test
-    void pauseClosedTimeExpiryAndProcessRestartNeverAccrueWallTime() {
+    void pauseClosedTimeAndProcessRestartNeverAccrueWallTime() {
         send("SET_VALUE", 0, 1);
         clock.advance(4_000);
         timed("PAUSE", 1, 4_000);
@@ -243,12 +243,31 @@ class PlayableAttemptTest {
         clock.advance(2_000);
         timed("HEARTBEAT", 1, 6_000);
         clock.advance(16_000);
-        assertEquals("SUSPENDED", current().status());
-        assertThrows(ApiException.class, () -> timed("HEARTBEAT", 2, 7_000));
-        send("RESUME", null, null);
+        assertEquals("PLAYING", current().status());
+        assertEquals(6_000, current().progress().elapsedMillis());
         clock.process = "new-process";
         assertEquals("SUSPENDED", current().status());
         assertEquals(6_000, current().progress().elapsedMillis());
+    }
+
+    @Test
+    void delayedOwnerHeartbeatCountsBackgroundTimeWithoutPausingOrChangingRevision() {
+        long revision = send("SET_VALUE", 0, 1).revision();
+        clock.advance(300_000);
+        // A read from another tab must not pause the background editor.
+        assertEquals("PLAYING", service.get(id, "observer-editor").status());
+        var heartbeat = new AttemptCommand(UUID.randomUUID().toString(), revision, EDITOR,
+                AttemptCommand.CommandType.HEARTBEAT, null, null, 1L, 300_000L);
+        var continued = service.command(id, heartbeat);
+        assertEquals("PLAYING", continued.status());
+        assertEquals(revision, continued.revision());
+        assertEquals(300_000, continued.progress().elapsedMillis());
+        assertEquals(revision + 1, send("SET_VALUE", 0, 2).revision());
+        var takeover = service.command(id, new AttemptCommand(UUID.randomUUID().toString(), current().revision(),
+                "new-editor-session", AttemptCommand.CommandType.TAKEOVER, null, null));
+        assertEquals("SUSPENDED", takeover.status());
+        assertThrows(ApiException.class, () -> service.command(id, new AttemptCommand(UUID.randomUUID().toString(),
+                takeover.revision(), EDITOR, AttemptCommand.CommandType.HEARTBEAT, null, null, 2L, 300_000L)));
     }
 
     @Test

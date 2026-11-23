@@ -115,7 +115,7 @@ public final class AttemptService {
     public AttemptSnapshot get(UUID attemptId, String editorSessionId) {
         return transactions.execute(status -> {
             Map<String, Object> row = lockAttempt(attemptId);
-            suspendExpired(attemptId, row);
+            suspendStaleTimer(attemptId, row);
             if (row.get("EDITOR_SESSION_ID").equals(editorSessionId)) {
                 refreshLease(attemptId, editorSessionId);
             }
@@ -127,7 +127,7 @@ public final class AttemptService {
         String payloadHash = hash(command);
         return transactions.execute(status -> {
             Map<String, Object> attempt = lockAttempt(attemptId);
-            suspendExpired(attemptId, attempt);
+            suspendStaleTimer(attemptId, attempt);
             Map<String, Object> receipt = queryOptional(
                     """
                     SELECT payload_hash, response_json
@@ -151,8 +151,8 @@ public final class AttemptService {
             Instant leaseExpiry = timestamp(attempt.get("EDITOR_LEASE_EXPIRES_AT"));
             if (command.type() != AttemptCommand.CommandType.TAKEOVER
                     && (!currentEditor.equals(command.editorSessionId())
-                    || leaseExpiry == null
-                    || !leaseExpiry.isAfter(clock.now()))) {
+                    || (command.type() != AttemptCommand.CommandType.HEARTBEAT
+                        && (leaseExpiry == null || !leaseExpiry.isAfter(clock.now()))))) {
                 throw ApiException.conflict("The editor lease expired or belongs to another tab");
             }
             long currentRevision = ((Number) attempt.get("REVISION")).longValue();
@@ -448,11 +448,11 @@ public final class AttemptService {
                 progress.conflicts, progress.candidates, progress.helpMessage, progress.timingSequence);
     }
 
-    private void suspendExpired(UUID id, Map<String, Object> row) {
+    private void suspendStaleTimer(UUID id, Map<String, Object> row) {
         if (!"PLAYING".equals(row.get("STATUS"))) return;
         GameProgress progress = progress(row, intArray(text(row.get("VALUES_SNAPSHOT"))).length);
-        Instant expiry = timestamp(row.get("EDITOR_LEASE_EXPIRES_AT"));
-        if (!progress.timerBelongsTo(clock) || expiry == null || !expiry.isAfter(clock.now())) {
+        // Background browsers throttle heartbeats. Lease expiry alone must not stop the timer.
+        if (!progress.timerBelongsTo(clock)) {
             long revision = ((Number) row.get("REVISION")).longValue() + 1;
             progress.timerProcessId = null;
             jdbc.update("UPDATE attempts SET status='SUSPENDED', revision=?, progress_json=? WHERE attempt_id=?",

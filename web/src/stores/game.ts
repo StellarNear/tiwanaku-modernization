@@ -64,12 +64,13 @@ export const useGameStore = defineStore("game", () => {
     },
   );
   function saveWheelNotes(next: Record<number, number>) {
-    wheelNotes.value = next;
     const id = attempt.value?.attemptId;
-    if (!id) return;
-    if (Object.keys(next).length)
-      notesStore?.setItem(wheelNotesKey(id), JSON.stringify(next));
-    else notesStore?.removeItem(wheelNotesKey(id));
+    if (id) {
+      if (Object.keys(next).length)
+        notesStore?.setItem(wheelNotesKey(id), JSON.stringify(next));
+      else notesStore?.removeItem(wheelNotesKey(id));
+    }
+    wheelNotes.value = next;
   }
   /** Wheel up counts 1, 2, … region size, then clears; wheel down counts backwards like right-click. */
   function stepWheelNote(cell: number, direction: 1 | -1) {
@@ -96,6 +97,17 @@ export const useGameStore = defineStore("game", () => {
     const notes = { ...wheelNotes.value };
     delete notes[cell];
     saveWheelNotes(notes);
+  }
+  function clearWheelNotes() {
+    errorMessage.value = "";
+    try {
+      saveWheelNotes({});
+    } catch (error) {
+      errorMessage.value =
+        error instanceof Error
+          ? `Could not clear notes: ${error.message}`
+          : "Could not clear notes in browser storage.";
+    }
   }
   const job = ref<GenerationJob>();
   const selectedCell = ref<number>();
@@ -572,7 +584,7 @@ export const useGameStore = defineStore("game", () => {
             : type === "TAKEOVER"
               ? "This tab now controls the saved game."
               : type === "PAUSE"
-                ? "Game paused. Closed and hidden time is not counted."
+                ? "Game paused. Paused and closed time is not counted."
                 : type === "RESUME"
                   ? "Game resumed."
                   : "Move saved to the local server.";
@@ -698,6 +710,7 @@ export const useGameStore = defineStore("game", () => {
     wheelNotes,
     stepWheelNote,
     clearWheelNote,
+    clearWheelNotes,
     job,
     selectedCell,
     selectedValue,

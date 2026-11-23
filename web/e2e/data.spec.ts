@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
   archiveSchema,
   historySchema,
+  previewSchema,
   settingsSnapshotSchema,
 } from "../src/dataApi";
 import { bootstrapSchema } from "../src/api";
@@ -204,6 +206,124 @@ test("legacy preview/import/filter/edit/export/delete retains raw data and repor
     .getByLabel("Board filter", { exact: true })
     .selectOption("P05-LEGACY");
   await expect(page.locator(".history-summary")).toContainText("1 results");
+});
+
+test("difficulty filtering composes with board/player filters and labels legacy TITAN without merging it", async ({
+  page,
+  request,
+}) => {
+  const bootstrap = bootstrapSchema.parse(
+    await (await request.get("/api/v1/bootstrap")).json(),
+  );
+  const saved = settingsSnapshotSchema.parse(
+    await (await request.get("/api/v1/settings")).json(),
+  );
+  const headers = {
+    Origin: "http://localhost:18093",
+    "X-Tiwanaku-Token": bootstrap.requestToken,
+  };
+  async function importSource(source: string, format: string) {
+    const preview = previewSchema.parse(
+      await (
+        await request.post("/api/v1/data/preview", {
+          headers,
+          data: { source, format },
+        })
+      ).json(),
+    );
+    expect(
+      (
+        await request.post("/api/v1/data/import", {
+          headers,
+          data: {
+            source,
+            format,
+            fingerprint: preview.fingerprint,
+            confirmed: true,
+          },
+        })
+      ).ok(),
+    ).toBe(true);
+  }
+  await importSource("TITAN|1000|80|1793110000000|DF", "legacy");
+  const payload = JSON.stringify({
+    settings: saved.settings,
+    entries: ["EASY", "HARD"].map((difficulty) => ({
+      recordId: crypto.randomUUID(),
+      attemptId: null,
+      mapSize: "20x12",
+      completedMillis: 1793110000000,
+      elapsedMillis: 2000,
+      playerTag: "DF",
+      scoringVersion: "direct-entry-v1",
+      valueEntries: 1,
+      legacyAccuracy: null,
+      totalClicks: null,
+      totalMissClicks: null,
+      assistance: {
+        wrongEntries: 0,
+        candidates: 0,
+        explanations: 0,
+        reveals: 0,
+        continuousConflicts: false,
+        replay: false,
+      },
+      puzzleSettings: {
+        columns: 20,
+        rows: 12,
+        maxRegionSize: 5,
+        difficulty,
+        seed: "7",
+        engineVersion: "exact-cover-v1",
+        generatorVersion: "organic-minimal-v2",
+        shape: "SQUARE",
+      },
+    })),
+  });
+  await importSource(
+    JSON.stringify({
+      schemaVersion: 1,
+      checksum: createHash("sha256").update(payload).digest("hex"),
+      payload,
+    }),
+    "logical",
+  );
+  await page.goto("/history");
+  await page.getByLabel("Player filter", { exact: true }).selectOption("DF");
+  await expect(page.locator(".history-summary")).toContainText("3 results");
+  await expect(page.locator(".history-table")).toContainText("TITAN (legacy)");
+  await page.getByLabel("Board filter", { exact: true }).selectOption("20x12");
+  await page
+    .getByLabel("Difficulty filter", { exact: true })
+    .selectOption("HARD");
+  await expect(page.locator(".history-summary")).toContainText("1 results");
+  await expect(page.locator(".history-summary")).toContainText("2 s");
+  await expect(page.locator(".history-table tbody")).toContainText("HARD");
+  await expect(page.locator(".history-table tbody")).not.toContainText("EASY");
+  // Narrowing difficulty must not remove the other board options.
+  await expect(
+    page
+      .getByLabel("Board filter", { exact: true })
+      .locator('option[value="TITAN"]'),
+  ).toHaveText("TITAN (legacy)");
+  await page
+    .getByLabel("Difficulty filter", { exact: true })
+    .selectOption("unknown");
+  await expect(page.locator(".history-summary")).toContainText("0 results");
+  await page.getByLabel("Board filter", { exact: true }).selectOption("TITAN");
+  await expect(page.locator(".history-summary")).toContainText("1 results");
+  await expect(page.locator(".history-table tbody")).toContainText(
+    "TITAN (legacy)",
+  );
+  const legacy = historySchema.parse(
+    await (
+      await request.get("/api/v1/history?player=DF&difficulty=unknown")
+    ).json(),
+  );
+  expect(legacy.entries.map((entry) => entry.mapSize)).toEqual(["TITAN"]);
+  expect(
+    (await request.get("/api/v1/history?difficulty=IMPOSSIBLE")).status(),
+  ).toBe(400);
 });
 
 test("real legacy TeaVM preference reader recognizes the exact same-origin key without modifying its source", async ({

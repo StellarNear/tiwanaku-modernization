@@ -45,6 +45,12 @@ beforeEach(() => {
     removeItem: (key: string) => storage.delete(key),
   });
   vi.stubGlobal("fetch", fetchMock);
+  const notesStorage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => notesStorage.get(key) ?? null,
+    setItem: (key: string, value: string) => notesStorage.set(key, value),
+    removeItem: (key: string) => notesStorage.delete(key),
+  });
   fetchMock.mockReset();
 });
 async function connectedStore() {
@@ -58,7 +64,42 @@ async function connectedStore() {
 }
 
 describe("Java-authoritative snapshot store", () => {
-  it("proposes only visible active time and freezes paused/closed intervals", async () => {
+  it("clears persisted scratch notes only for the current puzzle without a Java command", async () => {
+    const key = `tiwanaku.wheelNotes.${fixture.attemptId}`;
+    const otherKey = "tiwanaku.wheelNotes.other-puzzle";
+    localStorage.setItem(key, JSON.stringify({ 0: 2 }));
+    localStorage.setItem(otherKey, JSON.stringify({ 0: 1 }));
+    const game = await connectedStore();
+    expect(game.wheelNotes).toEqual({ 0: 2 });
+    const values = [...game.attempt!.values];
+    const revision = game.attempt!.revision;
+    game.clearWheelNotes();
+    expect(game.wheelNotes).toEqual({});
+    expect(localStorage.getItem(key)).toBeNull();
+    expect(localStorage.getItem(otherKey)).toBe('{"0":1}');
+    expect(game.attempt!.values).toEqual(values);
+    expect(game.attempt!.revision).toBe(revision);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("retains displayed notes and reports failure when storage rejects clearing", async () => {
+    const key = `tiwanaku.wheelNotes.${fixture.attemptId}`;
+    localStorage.setItem(key, JSON.stringify({ 0: 2 }));
+    const game = await connectedStore();
+    vi.spyOn(localStorage, "removeItem").mockImplementationOnce(() => {
+      throw new Error("Browser storage is blocked");
+    });
+    game.clearWheelNotes();
+    expect(game.wheelNotes).toEqual({ 0: 2 });
+    expect(localStorage.getItem(key)).toBe('{"0":2}');
+    expect(game.errorMessage).toBe(
+      "Could not clear notes: Browser storage is blocked",
+    );
+    expect(game.connected).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("proposes active play time and freezes paused/closed intervals", async () => {
     let now = 1_000;
     const timer = vi.spyOn(performance, "now").mockImplementation(() => now);
     try {

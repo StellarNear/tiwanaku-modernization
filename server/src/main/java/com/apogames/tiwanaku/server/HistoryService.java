@@ -47,16 +47,24 @@ public final class HistoryService {
     }
 
     public History history(String player, String mapSize, String scoring, String assistance, String sort, String shape) {
+        return history(player, mapSize, scoring, assistance, sort, shape, "");
+    }
+
+    public History history(String player, String mapSize, String scoring, String assistance, String sort, String shape, String difficulty) {
         if (!List.of("date-desc", "date-asc", "time-asc", "time-desc").contains(sort))
             throw ApiException.badRequest("Unsupported history sort");
         if (!List.of("", "assisted", "unassisted", "unknown", "replay").contains(assistance))
             throw ApiException.badRequest("Unsupported assistance filter");
+        if (!List.of("", "EASY", "MEDIUM", "HARD", "EXTREME", "GODLIKE", "unknown").contains(difficulty))
+            throw ApiException.badRequest("Unsupported difficulty filter");
         List<HistoryEntry> entries = all().stream()
                 .filter(entry -> player.isEmpty() || player.equals(entry.playerTag()))
                 .filter(entry -> mapSize.isEmpty() || mapSize.equals(entry.mapSize()))
                 .filter(entry -> scoring.isEmpty() || scoring.equals(entry.scoringVersion()))
                 .filter(entry -> assistance.isEmpty() || matchesAssistance(entry, assistance))
                 .filter(entry -> shape.isEmpty() || shape.equals(shapeOf(entry)))
+                .filter(entry -> difficulty.isEmpty() || difficulty.equals(
+                        entry.puzzleSettings() == null ? "unknown" : entry.puzzleSettings().difficulty()))
                 .sorted(comparator(sort)).toList();
         long sum = 0, percent = 0;
         int known = 0, legacy = 0;

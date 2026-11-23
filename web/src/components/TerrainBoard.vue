@@ -237,6 +237,7 @@ defineExpose({ focus, selectedBiome });
       <button :aria-pressed="fullscreen" @click="toggleFullscreen">
         {{ fullscreen ? "Exit fullscreen" : "Fullscreen map" }}
       </button>
+      <slot name="actions" :fullscreen="fullscreen" />
       <div class="board-hud"><slot name="hud" /></div>
     </div>
     <p v-if="fullscreenError" class="error" role="alert">

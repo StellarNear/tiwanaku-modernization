@@ -98,6 +98,23 @@ the try number. Large boards have an approximately one-minute total search budge
 (smaller boards: 30 seconds). Cancellation and exhausted time/node budgets never
 certify a partial result; failure is reported rather than weakening the guarantees.
 
+## Playing and leaderboard
+
+The timer continues while the game page is open, including when switching browser
+tabs or alt-tabbing. Use **Pause game** to stop it deliberately. Leaving the play
+page or closing/reloading still pauses the game; resume explicitly afterward.
+Browser background throttling does not pause an otherwise active game.
+
+**Pause game / Resume game** and **Clear all notes** are available in fullscreen
+as well as the normal board view. Clear all notes removes the mouse-wheel scratch
+notes for the current puzzle only; entered values and fixed clues are unchanged.
+Scratch notes on polygon tiles are inset within the tile's inscribed circle.
+
+The leaderboard supports difficulty filtering, including **Unknown / legacy**
+for results without saved difficulty metadata. Old **TITAN (legacy)** results
+remain separate from modern **Titan · 20 × 12** results; their original data is
+not changed or merged.
+
 ## Legacy application and hosted page
 
 The original libGDX desktop/Android/TeaVM source and Gradle wrapper are archived

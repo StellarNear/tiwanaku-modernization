@@ -19,7 +19,7 @@ import { useDataStore } from "../stores/data";
 import { formatElapsed } from "../historyPresentation";
 import PlayerPicker from "../components/PlayerPicker.vue";
 import { shapeLabels } from "../shapes";
-import { tileShapes } from "../api";
+import { difficulties, tileShapes } from "../api";
 const { t } = useI18n();
 const settings = useDataStore();
 const history = ref<z.infer<typeof historySchema>>();
@@ -29,6 +29,7 @@ const busy = ref(false),
 const player = ref(""),
   mapSize = ref(""),
   shape = ref(""),
+  difficulty = ref(""),
   sort = ref("date-desc");
 const source = ref(""),
   format = ref("legacy"),
@@ -51,15 +52,16 @@ const sizeOptions = computed(() => [
   ...presetSizes.map(([value, label]) => ({ value, label })),
   ...knownSizes.value
     .filter((size) => !presetSizes.some(([value]) => value === size))
-    .map((size) => ({ value: size, label: size })),
+    .map((size) => ({ value: size, label: boardLabel(size) })),
 ]);
 function accuracy(entry: HistoryEntry) {
   return entry.legacyAccuracy === null ? "—" : `${entry.legacyAccuracy}%`;
 }
 function boardLabel(size: string) {
+  if (size === "TITAN") return "TITAN (legacy)";
   return presetSizes.find(([value]) => value === size)?.[1] ?? size;
 }
-watch([player, mapSize, shape, sort], () => void refresh());
+watch([player, mapSize, shape, difficulty, sort], () => void refresh());
 watch([source, format], () => {
   preview.value = undefined;
 });
@@ -91,6 +93,7 @@ async function fetchHistory() {
     assistance: "",
     sort: sort.value,
     shape: shape.value,
+    difficulty: difficulty.value,
   };
   const query = new URLSearchParams(filters);
   const allPlayersQuery = new URLSearchParams({
@@ -105,7 +108,11 @@ async function fetchHistory() {
     historySchema,
   );
   const allPlayersRequest =
-    player.value || mapSize.value || shape.value || sort.value !== "date-desc"
+    player.value ||
+    mapSize.value ||
+    shape.value ||
+    difficulty.value ||
+    sort.value !== "date-desc"
       ? dataRequest(`/api/v1/history?${allPlayersQuery}`, historySchema)
       : filteredRequest;
   const [filtered, allPlayers] = await Promise.all([
@@ -322,6 +329,18 @@ onMounted(() => void refresh());
           <option v-for="tile in tileShapes" :key="tile" :value="tile">
             {{ shapeLabels[tile] }}
           </option>
+        </select></label
+      >
+      <label
+        >Difficulty filter<select
+          v-model="difficulty"
+          aria-label="Difficulty filter"
+        >
+          <option value="">All difficulties</option>
+          <option v-for="mode in difficulties" :key="mode" :value="mode">
+            {{ mode }}
+          </option>
+          <option value="unknown">Unknown / legacy</option>
         </select></label
       >
       <label
