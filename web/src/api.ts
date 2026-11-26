@@ -194,6 +194,7 @@ export const commandSchema = z.discriminatedUnion("type", [
       "CHECKPOINT",
       "RESTORE_CHECKPOINT",
       "CHECK",
+      "CHECK_SOLUTION",
       "SHOW_CONFLICTS",
       "CANDIDATES",
       "EXPLAIN",

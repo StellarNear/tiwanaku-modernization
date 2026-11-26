@@ -865,6 +865,10 @@ select {
   display: flex;
   scrollbar-color: #9caa91 #e9e2d2;
 }
+.atlas-sheet:not(.map-fullscreen) .board-viewport {
+  height: min(52vh, 560px);
+  scrollbar-gutter: stable;
+}
 .viewport-controls {
   display: flex;
   flex-wrap: wrap;
@@ -897,12 +901,12 @@ select {
 }
 .hud dd {
   margin: 0;
+  font-size: 0.94rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.viewport-controls button:first-child,
-.viewport-controls button:nth-child(2) {
+.viewport-controls .zoom-control {
   min-width: 44px;
 }
 .viewport-guidance,
@@ -1008,6 +1012,28 @@ select {
   overflow: hidden;
   padding: 14px;
   border-radius: 0;
+}
+.map-fullscreen .viewport-controls {
+  gap: 4px;
+}
+.map-fullscreen .viewport-controls button {
+  min-height: 34px;
+  padding: 5px 8px;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.map-fullscreen .hud {
+  gap: 4px;
+}
+.map-fullscreen .hud > div {
+  min-width: 40px;
+  padding: 3px 6px;
+}
+.map-fullscreen .hud dt {
+  font-size: 0.61rem;
+}
+.map-fullscreen .hud dd {
+  font-size: 0.86rem;
 }
 .map-fullscreen .viewport-guidance,
 .map-fullscreen .atlas-legend,

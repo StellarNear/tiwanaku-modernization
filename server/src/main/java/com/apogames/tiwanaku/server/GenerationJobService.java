@@ -64,7 +64,7 @@ public final class GenerationJobService implements AutoCloseable {
                     request.seed(),
                     200,
                     request.difficulty().minimalClues() ? MINIMAL_CLUE_NODES_PER_TRY : NODES_PER_TRY,
-                    Duration.ofSeconds(request.columns() * request.rows() > 45 ? 20 : 10),
+                    Duration.ofSeconds(request.columns() * request.rows() > 45 ? 40 : 15),
                     job.cancellationToken);
         } catch (IllegalArgumentException exception) {
             throw ApiException.badRequest(exception.getMessage());
@@ -125,7 +125,7 @@ public final class GenerationJobService implements AutoCloseable {
         job.startedAt = Instant.now();
         try {
             // Unlucky seeds can exhaust the search budget; retry with derived seeds until the overall deadline.
-            Instant deadline = job.startedAt.plusSeconds(spec.columns() * spec.rows() > 45 ? 60 : 30);
+            Instant deadline = job.startedAt.plusSeconds(spec.columns() * spec.rows() > 45 ? 120 : 45);
             GeneratedPuzzle result;
             while (true) {
                 result = generator.generate(spec, job::reportProgress);

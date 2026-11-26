@@ -251,8 +251,10 @@ test("generation cancellation stays explicit and does not replace the saved game
         status: cancelling ? "CANCELLED" : "QUEUED",
         termination: cancelling ? "CANCELLED" : null,
         error: null,
-        elapsedMillis: 0,
+        elapsedMillis: 9_123,
         visitedNodes: 0,
+        progressPercent: 95,
+        tryNumber: 3,
       },
     });
   });
@@ -268,6 +270,9 @@ test("generation cancellation stays explicit and does not replace the saved game
     exact: true,
   });
   await expect(cancel).toBeEnabled();
+  await expect(page.getByRole("button", { name: /^WORKING/ })).toHaveText(
+    /^WORKING\.\.\. try 3 · 9s \/ (45|120)s$/,
+  );
   await cancel.click();
   await expect(
     page.getByRole("status").filter({ hasText: "Generation cancelled" }),

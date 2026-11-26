@@ -93,9 +93,14 @@ mode's rules. This is an irreducible clue set, not necessarily the globally
 smallest set, nor a guarantee that every puzzle demands the hardest allowed
 technique. Extreme and Godlike can sometimes produce the same puzzle.
 
-Generation automatically retries unsuccessful seeds, displaying elapsed time and
-the try number. Large boards have an approximately one-minute total search budget
-(smaller boards: 30 seconds). Cancellation and exhausted time/node budgets never
+Generation automatically retries unsuccessful seeds, displaying elapsed time
+against the total budget and the try number, without an estimated progress
+percentage. Boards of up to
+45 cells have a 45-second total search budget and a 15-second limit per try;
+larger boards have a 120-second total budget and a 40-second limit per try.
+Retries use new seeds without changing difficulty or other puzzle settings.
+The search-node limits remain 600,000 per try, or 4,000,000 for Extreme/Godlike.
+Cancellation and exhausted time/node budgets never
 certify a partial result; failure is reported rather than weakening the guarantees.
 
 ## Playing and leaderboard
@@ -109,6 +114,21 @@ Browser background throttling does not pause an otherwise active game.
 as well as the normal board view. Clear all notes removes the mouse-wheel scratch
 notes for the current puzzle only; entered values and fixed clues are unchanged.
 Scratch notes on polygon tiles are inset within the tile's inscribed circle.
+
+**Undo / Redo** are available on the board, including fullscreen; **Ctrl+Z**
+undoes the last cell edit and **Ctrl+Shift+Z** redoes it. Successive value changes
+on the same cell are grouped: cycling 0 → 1 → 2 → 3 is undone directly to 0.
+Editing another cell starts a new undo group; notes, checkpoints and undo/redo
+also separate groups. Undo preserves accumulated clicks,
+entries and elapsed time. **Verify entries** compares filled cells against the
+saved solution on the server and highlights incorrect entries with the existing
+animated red outlines, without revealing correct values or flagging empty cells.
+The highlights clear or return to normal duplicate detection on the next board
+action. The upper-right game information also shows the current local clock
+(hours and minutes), independently of the active-game timer. Fullscreen uses
+compact controls and game information, with zoom and overview controls hidden.
+Outside fullscreen, the map viewport has a stable height and reserves scrollbar
+space to avoid repeated resizing when scrollbars appear.
 
 The leaderboard supports difficulty filtering, including **Unknown / legacy**
 for results without saved difficulty metadata. Old **TITAN (legacy)** results

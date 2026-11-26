@@ -27,6 +27,15 @@ const time = computed(() => {
   const seconds = Math.floor(game.elapsedMillis / 1_000);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 });
+const currentDate = ref(new Date());
+const currentTime = computed(() =>
+  currentDate.value.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }),
+);
+let wallClockTimer: number | undefined;
 const clueCount = computed(
   () => game.attempt?.givens.filter((value) => value !== 0).length ?? 0,
 );
@@ -140,7 +149,18 @@ async function onKeydown(event: KeyboardEvent) {
       event.target.isContentEditable)
   )
     return;
-  if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+  if (event.repeat || event.altKey) return;
+  if (event.ctrlKey || event.metaKey) {
+    if (event.key.toLowerCase() === "z") {
+      event.preventDefault();
+      const type = event.shiftKey ? "REDO" : "UNDO";
+      const available = event.shiftKey
+        ? game.attempt?.progress.canRedo
+        : game.attempt?.progress.canUndo;
+      if (game.editable && available) void game.command(type);
+    }
+    return;
+  }
   if (/^[1-9]$/.test(event.key)) {
     event.preventDefault();
     game.clearWheelNote(game.selectedCell);
@@ -206,13 +226,19 @@ function restart() {
     void game.restart();
 }
 function visibility() {
-  if (!document.hidden) void game.heartbeat();
+  if (!document.hidden) {
+    currentDate.value = new Date();
+    void game.heartbeat();
+  }
 }
 function pageHide() {
   void game.pause();
 }
 onMounted(() => {
   game.playVisible = true;
+  wallClockTimer = window.setInterval(() => {
+    currentDate.value = new Date();
+  }, 1_000);
   document.addEventListener("visibilitychange", visibility);
   window.addEventListener("pagehide", pageHide);
 });
@@ -220,6 +246,7 @@ onBeforeRouteLeave(async () => {
   await game.pause();
 });
 onUnmounted(() => {
+  window.clearInterval(wallClockTimer);
   window.clearTimeout(slowSaveTimer);
   void game.pause();
   document.removeEventListener("visibilitychange", visibility);
@@ -283,7 +310,27 @@ onUnmounted(() => {
           @focus-cell="game.selectedCell = $event"
           @note="game.stepWheelNote"
         >
-          <template #actions="{ fullscreen }">
+          <template #actions>
+            <button
+              :disabled="boardDisabled || !game.attempt.progress.canUndo"
+              title="Ctrl+Z"
+              @click="game.command('UNDO')"
+            >
+              Undo
+            </button>
+            <button
+              :disabled="boardDisabled || !game.attempt.progress.canRedo"
+              title="Ctrl+Shift+Z"
+              @click="game.command('REDO')"
+            >
+              Redo
+            </button>
+            <button
+              :disabled="boardDisabled"
+              @click="game.command('CHECK_SOLUTION')"
+            >
+              Verify entries
+            </button>
             <button
               v-if="game.attempt.status === 'SUSPENDED'"
               :disabled="
@@ -306,6 +353,11 @@ onUnmounted(() => {
             >
               Clear all notes
             </button>
+          </template>
+          <template #feedback="{ fullscreen }">
+            <p v-if="game.attempt.progress.helpMessage" role="status">
+              {{ game.attempt.progress.helpMessage }}
+            </p>
             <p
               v-if="fullscreen && game.errorMessage"
               class="error"
@@ -316,6 +368,16 @@ onUnmounted(() => {
           </template>
           <template #hud>
             <dl class="hud" aria-label="Game information">
+              <div>
+                <dt>Clock</dt>
+                <dd>
+                  <time
+                    aria-label="Current local time"
+                    :datetime="currentDate.toISOString()"
+                    >{{ currentTime }}</time
+                  >
+                </dd>
+              </div>
               <div>
                 <dt>Time</dt>
                 <dd>
@@ -395,18 +457,6 @@ onUnmounted(() => {
             >
           </div>
           <div class="play-toolbar">
-            <button
-              :disabled="boardDisabled || !game.attempt.progress.canUndo"
-              @click="game.command('UNDO')"
-            >
-              Undo
-            </button>
-            <button
-              :disabled="boardDisabled || !game.attempt.progress.canRedo"
-              @click="game.command('REDO')"
-            >
-              Redo
-            </button>
             <button :disabled="boardDisabled" @click="checkpoint">
               Save checkpoint
             </button>
@@ -426,7 +476,10 @@ onUnmounted(() => {
             Left/right click changes a value. Mouse wheel over a cell writes a
             note that does not count as a click. Digits enter values; Delete
             clears; arrows move selection. Clear all notes removes only
-            mouse-wheel notes, not entered values.
+            mouse-wheel notes, not entered values. Ctrl+Z undoes the last edited
+            cell, grouping successive value changes, without reducing clicks;
+            Ctrl+Shift+Z redoes it. Verify entries highlights incorrect values
+            without revealing the solution.
           </p>
         </aside>
       </div>
@@ -524,6 +577,14 @@ onUnmounted(() => {
           Scroll the mouse wheel over a cell to pencil a small note (up counts
           up, down counts down); notes never count as clicks and vanish when you
           click that cell.
+        </p>
+        <p>
+          Undo or Ctrl+Z rolls back the last edited cell, grouping successive
+          value changes on that cell, without reducing the click count. Redo or
+          Ctrl+Shift+Z restores the whole cell edit. Verify entries checks
+          filled cells against the solution and highlights only incorrect
+          entries, without showing the correct values. These controls also work
+          in fullscreen.
         </p>
         <p>
           Large maps start with readable scrollable cells. Use Fit overview for

@@ -183,7 +183,7 @@ public final class AttemptService {
 
             switch (command.type()) {
                 case SET_VALUE, CYCLE_VALUE, TOGGLE_NOTE, UNDO, REDO, CHECKPOINT,
-                        RESTORE_CHECKPOINT, CHECK, SHOW_CONFLICTS, CANDIDATES, EXPLAIN, REVEAL -> {
+                        RESTORE_CHECKPOINT, CHECK, CHECK_SOLUTION, SHOW_CONFLICTS, CANDIDATES, EXPLAIN, REVEAL -> {
                     requireMutable(currentStatus);
                     int[] previousValues = values.clone();
                     progress.edit(puzzle.definition(), puzzle.solution(), values, command);

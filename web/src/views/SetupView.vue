@@ -12,6 +12,10 @@ const data = useDataStore();
 const choicesLocked = computed(
   () => game.pending || (game.connected && !data.settings && !data.error),
 );
+const generationBudgetSeconds = computed(() => {
+  const [columns, rows] = game.preset.split("x").map(Number);
+  return columns * rows > 45 ? 120 : 45;
+});
 async function generate() {
   if (await game.startPuzzle()) await router.push("/play");
 }
@@ -63,10 +67,12 @@ async function generate() {
             </li>
             <li>
               A final check proves there is exactly one solution before you
-              play. If a try cannot finish its checks, a new seed is tried.
-              Large maps can take about a minute in total; if verification
-              cannot finish, generation reports failure instead of giving you an
-              unchecked puzzle.
+              play. If a try cannot finish its checks, a new seed is tried. Maps
+              of up to 45 tiles have a 45-second total budget, with up to 15
+              seconds per try. Larger maps have a two-minute total budget, with
+              up to 40 seconds per try. If verification cannot finish,
+              generation reports failure instead of giving you an unchecked
+              puzzle.
             </li>
           </ol>
         </div>
@@ -149,7 +155,7 @@ async function generate() {
       clue protects either the single answer or, in Extreme, the checked
       step-by-step solving path. A different choice of clues might use fewer;
       these modes can sometimes give the same puzzle. Large maps may need
-      retries for about a minute.
+      retries for up to two minutes.
     </p>
     <button
       class="primary-button"
@@ -158,7 +164,7 @@ async function generate() {
     >
       {{
         game.pending
-          ? `WORKING... ${game.job?.progressPercent ?? 0}% · ${Math.floor((game.job?.elapsedMillis ?? 0) / 1000)}s${(game.job?.tryNumber ?? 1) > 1 ? ` · try ${game.job?.tryNumber}` : ""}`
+          ? `WORKING... try ${game.job?.tryNumber ?? 1} · ${Math.floor((game.job?.elapsedMillis ?? 0) / 1000)}s / ${generationBudgetSeconds}s`
           : "GENERATE PUZZLE"
       }}
     </button>

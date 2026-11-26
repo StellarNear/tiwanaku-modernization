@@ -25,6 +25,7 @@ public final class GameProgress {
     public boolean showConflicts;
     public List<Frame> undo = new ArrayList<>();
     public List<Frame> redo = new ArrayList<>();
+    public Integer valueEditCell;
     public Frame checkpoint;
     public int[] conflicts = new int[0];
     public int[] candidates = new int[0];
@@ -96,6 +97,7 @@ public final class GameProgress {
         undo.add(new Frame(values.clone(), notes.clone()));
         if (undo.size() > 100) undo.removeFirst();
         redo.clear();
+        valueEditCell = null;
     }
 
     public void restore(Frame frame, int[] values) {
@@ -105,6 +107,7 @@ public final class GameProgress {
 
     public void edit(PuzzleDefinition puzzle, int[] solution, int[] values, AttemptCommand command) {
         int cell = command.cellIndex() == null ? -1 : command.cellIndex();
+        helpMessage = "";
         switch (command.type()) {
             case SET_VALUE, CYCLE_VALUE, REVEAL -> {
                 if (command.type() == AttemptCommand.CommandType.CYCLE_VALUE
@@ -131,7 +134,12 @@ public final class GameProgress {
                     throw ApiException.badRequest("The value exceeds this region's size");
                 }
                 if (value != values[cell]) {
-                    remember(values);
+                    if (command.type() == AttemptCommand.CommandType.REVEAL) {
+                        remember(values);
+                    } else {
+                        if (valueEditCell == null || valueEditCell != cell) remember(values);
+                        valueEditCell = cell;
+                    }
                     values[cell] = value;
                     notes[cell] = 0;
                     if (command.type() == AttemptCommand.CommandType.CYCLE_VALUE) {
@@ -158,16 +166,21 @@ public final class GameProgress {
             case UNDO -> {
                 if (undo.isEmpty()) throw ApiException.conflict("There is no move to undo");
                 directValueEntryUsed = true;
+                valueEditCell = null;
                 redo.add(new Frame(values.clone(), notes.clone()));
                 restore(undo.removeLast(), values);
             }
             case REDO -> {
                 if (redo.isEmpty()) throw ApiException.conflict("There is no move to redo");
                 directValueEntryUsed = true;
+                valueEditCell = null;
                 undo.add(new Frame(values.clone(), notes.clone()));
                 restore(redo.removeLast(), values);
             }
-            case CHECKPOINT -> checkpoint = new Frame(values.clone(), notes.clone());
+            case CHECKPOINT -> {
+                checkpoint = new Frame(values.clone(), notes.clone());
+                valueEditCell = null;
+            }
             case RESTORE_CHECKPOINT -> {
                 if (checkpoint == null) throw ApiException.conflict("No checkpoint has been saved");
                 directValueEntryUsed = true;
@@ -184,6 +197,16 @@ public final class GameProgress {
                     continuousConflictsUsed |= showConflicts;
                 }
                 helpMessage = "Highlighted cells contain duplicate values, not necessarily every wrong answer.";
+            }
+            case CHECK_SOLUTION -> {
+                List<Integer> wrongCells = new ArrayList<>();
+                for (int index = 0; index < values.length; index++) {
+                    if (values[index] != 0 && values[index] != solution[index]) wrongCells.add(index);
+                }
+                conflicts = wrongCells.stream().mapToInt(Integer::intValue).toArray();
+                helpMessage = conflicts.length == 0
+                        ? "All entered values are correct. Empty cells have not been checked."
+                        : "Highlighted entries are incorrect. The correct values are not revealed.";
             }
             case CANDIDATES -> {
                 requireEditableCell(puzzle, cell);
@@ -208,6 +231,7 @@ public final class GameProgress {
             default -> throw ApiException.badRequest("Not a board command");
         }
         if (command.type() != AttemptCommand.CommandType.CANDIDATES) candidates = new int[0];
+        if (command.type() == AttemptCommand.CommandType.CHECK_SOLUTION) return;
         if (showConflicts || command.type() == AttemptCommand.CommandType.CHECK
                 || Arrays.stream(values).noneMatch(value -> value == 0)) {
             conflicts = conflicts(puzzle, values);

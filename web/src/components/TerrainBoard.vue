@@ -218,6 +218,8 @@ defineExpose({ focus, selectedBiome });
   >
     <div class="viewport-controls" aria-label="Board viewport controls">
       <button
+        v-if="!fullscreen"
+        class="zoom-control"
         :disabled="!fitted && size <= 36"
         aria-label="Zoom out board"
         @click="zoom(-8)"
@@ -225,13 +227,19 @@ defineExpose({ focus, selectedBiome });
         −
       </button>
       <button
+        v-if="!fullscreen"
+        class="zoom-control"
         :disabled="!fitted && size >= 72"
         aria-label="Zoom in board"
         @click="zoom(8)"
       >
         +
       </button>
-      <button :aria-pressed="fitted" @click="fitted = !fitted">
+      <button
+        v-if="!fullscreen"
+        :aria-pressed="fitted"
+        @click="fitted = !fitted"
+      >
         {{ fitted ? "Readable size" : "Fit overview" }}
       </button>
       <button :aria-pressed="fullscreen" @click="toggleFullscreen">
@@ -240,6 +248,7 @@ defineExpose({ focus, selectedBiome });
       <slot name="actions" :fullscreen="fullscreen" />
       <div class="board-hud"><slot name="hud" /></div>
     </div>
+    <slot name="feedback" :fullscreen="fullscreen" />
     <p v-if="fullscreenError" class="error" role="alert">
       {{ fullscreenError }}
     </p>

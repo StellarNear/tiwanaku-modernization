@@ -159,11 +159,11 @@ test("wheel notes, cycling, history, pause/reload and replay are persisted", asy
   await expect(page.locator(".board-meta")).toContainText("PLAYING");
   await expect(page.locator(".cell").nth(cell)).toHaveText("1");
   await expect(note).toHaveCount(0);
-  await page.locator(".cell").nth(cell).click({ button: "right" });
-  await expect(page.locator(".cell").nth(cell)).toHaveText("");
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(page.locator(".cell").nth(cell)).toHaveText("1");
+  await expect(page.locator(".cell").nth(cell)).toHaveText("");
   await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await expect(page.locator(".cell").nth(cell)).toHaveText("1");
+  await page.locator(".cell").nth(cell).click({ button: "right" });
   await expect(page.locator(".cell").nth(cell)).toHaveText("");
   page.once("dialog", (dialog) => dialog.accept());
   await page
@@ -210,6 +210,249 @@ test("wheel notes, cycling, history, pause/reload and replay are persisted", asy
   expect(replay.progress.elapsedMillis).toBe(0);
   expect(replay.progress.notes.every((mask) => mask === 0)).toBe(true);
 });
+
+test("fullscreen undo groups cell edits and the minute clock runs while paused", async ({
+  page,
+  request,
+}) => {
+  await page.clock.install({ time: new Date(2026, 10, 26, 12, 34) });
+  const { board } = await openGame(page, request, 3, 3, true);
+  const cell = board.givens.findIndex(
+    (value, index) =>
+      value === 0 &&
+      board.regionIds.filter((region) => region === board.regionIds[index])
+        .length >= 3,
+  );
+  expect(cell).toBeGreaterThanOrEqual(0);
+  const otherCell = board.givens.findIndex(
+    (value, index) => value === 0 && index !== cell,
+  );
+  const target = page.locator(".cell").nth(cell);
+  const other = page.locator(".cell").nth(otherCell);
+  await page
+    .getByRole("button", { name: "Fullscreen map", exact: true })
+    .click();
+  await expect(page.locator(".atlas-sheet")).toHaveClass(/map-fullscreen/);
+  await expect(
+    page.getByRole("button", { name: "Undo", exact: true }),
+  ).toBeDisabled();
+  await target.click();
+  await expect(target.locator(".cell-value")).toHaveText("1");
+  await target.click();
+  await expect(target.locator(".cell-value")).toHaveText("2");
+  await target.click();
+  await expect(target.locator(".cell-value")).toHaveText("3");
+  await other.click();
+  await expect(other.locator(".cell-value")).toHaveText("1");
+  await page.keyboard.press("Control+z");
+  await expect(other.locator(".cell-value")).toHaveCount(0);
+  await expect(target.locator(".cell-value")).toHaveText("3");
+  await page.keyboard.press("Control+z");
+  await expect(target.locator(".cell-value")).toHaveCount(0);
+  await expect(page.getByLabel("Total clicks")).toHaveText("4");
+  await page.keyboard.press("Control+Shift+z");
+  await expect(target.locator(".cell-value")).toHaveText("3");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(target.locator(".cell-value")).toHaveCount(0);
+  await expect(page.getByLabel("Total clicks")).toHaveText("4");
+  await page.getByRole("button", { name: "Pause game", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Undo", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: "Verify entries", exact: true }),
+  ).toBeDisabled();
+  const clock = page.getByLabel("Current local time");
+  const before = await clock.textContent();
+  const elapsed = await page.getByLabel("Active elapsed time").textContent();
+  await expect(clock).toHaveText(/^\d{2}:\d{2}$/);
+  await page.clock.fastForward(60_000);
+  await expect(clock).not.toHaveText(before!);
+  expect(
+    await clock.evaluate(
+      (element) =>
+        element.textContent ===
+        new Date(element.getAttribute("datetime")!).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        }),
+    ),
+  ).toBe(true);
+  await expect(page.getByLabel("Active elapsed time")).toHaveText(elapsed!);
+  await page
+    .getByRole("button", { name: "Exit fullscreen", exact: true })
+    .click();
+});
+
+test("fullscreen has a single compact toolbar without zoom or overview controls", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openGame(page, request, 7, 5, false, "PENTAGON_CORNERS");
+  await page
+    .getByRole("button", { name: "Fullscreen map", exact: true })
+    .click();
+  await expect(page.locator(".atlas-sheet")).toHaveClass(/map-fullscreen/);
+  await expect(page.getByLabel("Zoom in board", { exact: true })).toHaveCount(
+    0,
+  );
+  await expect(page.getByLabel("Zoom out board", { exact: true })).toHaveCount(
+    0,
+  );
+  await expect(
+    page.getByRole("button", { name: /Fit overview|Readable size/ }),
+  ).toHaveCount(0);
+  const toolbar = page.locator(".viewport-controls");
+  await expect(toolbar.locator("button")).toHaveCount(6);
+  const fitsOnOneLine = () =>
+    toolbar.evaluate((element) => {
+      const boxes = Array.from(
+        element.querySelectorAll("button, .hud > div"),
+      ).map((item) => item.getBoundingClientRect());
+      return (
+        Math.max(...boxes.map((box) => box.top)) <
+          Math.min(...boxes.map((box) => box.bottom)) &&
+        element.scrollWidth <= element.clientWidth
+      );
+    });
+  await expect.poll(fitsOnOneLine).toBe(true);
+  await page
+    .getByRole("button", { name: "Verify entries", exact: true })
+    .click();
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: "All entered values are correct." }),
+  ).toBeVisible();
+  await expect.poll(fitsOnOneLine).toBe(true);
+  await page
+    .getByRole("button", { name: "Exit fullscreen", exact: true })
+    .click();
+  await expect(page.getByLabel("Zoom in board", { exact: true })).toBeVisible();
+  await expect(
+    page.getByLabel("Zoom out board", { exact: true }),
+  ).toBeVisible();
+});
+
+test("normal map dimensions stay stable across scrollbar thresholds and zoom controls still work", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await openGame(page, request, 9, 9);
+  const viewport = page.getByLabel("Scrollable puzzle viewport", {
+    exact: true,
+  });
+  const board = page.locator(".board");
+  const initialViewport = await viewport.boundingBox();
+  expect(initialViewport).not.toBeNull();
+  const scrollbars: boolean[] = [];
+  for (const name of [
+    "Readable size",
+    "Fit overview",
+    "Zoom in board",
+    "Zoom out board",
+  ]) {
+    const control = name.startsWith("Zoom")
+      ? page.getByLabel(name, { exact: true })
+      : page.getByRole("button", { name, exact: true });
+    await control.click();
+    const samples = await page.evaluate(async () => {
+      const board = document.querySelector(".board")!;
+      const viewport = document.querySelector(".board-viewport")!;
+      const sizes: string[] = [];
+      for (let frame = 0; frame < 30; frame++) {
+        await new Promise(requestAnimationFrame);
+        const bounds = board.getBoundingClientRect();
+        sizes.push(
+          `${bounds.width.toFixed(2)}:${bounds.height.toFixed(2)}:${viewport.clientWidth}`,
+        );
+      }
+      return sizes;
+    });
+    expect(new Set(samples.slice(5)).size).toBe(1);
+    expect((await viewport.boundingBox())!.height).toBeCloseTo(
+      initialViewport!.height,
+      1,
+    );
+    scrollbars.push(
+      await viewport.evaluate(
+        (element) => element.scrollHeight > element.clientHeight,
+      ),
+    );
+  }
+  expect(scrollbars.slice(2)).toEqual([true, false]);
+  await expect(board).toBeVisible();
+});
+
+for (const shape of ["SQUARE", "HEXAGON"]) {
+  test(`${shape} verifies entries without revealing answers and reuses animated outlines`, async ({
+    page,
+    request,
+  }) => {
+    const { board, editorSessionId } = await openGame(
+      page,
+      request,
+      2,
+      1,
+      false,
+      shape,
+    );
+    const cell = board.givens.indexOf(0);
+    const target = page
+      .locator(shape === "SQUARE" ? ".cell" : ".poly-cell")
+      .nth(cell);
+    const verify = page.getByRole("button", {
+      name: "Verify entries",
+      exact: true,
+    });
+    await verify.click();
+    await expect(
+      page
+        .getByRole("status")
+        .filter({ hasText: "All entered values are correct." }),
+    ).toBeVisible();
+    await target.click();
+    await page.keyboard.press(String(board.givens[1 - cell]));
+    await verify.click();
+    const outline = page.locator(
+      shape === "SQUARE" ? ".cell-conflict-outline" : ".poly-conflict-outline",
+    );
+    await expect(outline).toHaveCount(1);
+    expect(
+      await outline.evaluate(
+        (element) => getComputedStyle(element).animationName,
+      ),
+    ).toBe("conflict-march");
+    const checked = attemptSchema.parse(
+      await (
+        await request.get(
+          `/api/v1/attempts/${board.attemptId}?editorSessionId=${editorSessionId}`,
+        )
+      ).json(),
+    );
+    expect(checked.progress.conflicts).toEqual([cell]);
+    expect(checked.values).toEqual(
+      board.givens.map((value, index) =>
+        index === cell ? board.givens[1 - cell] : value,
+      ),
+    );
+    expect(checked.progress.reveals).toBe(0);
+    expect(checked.progress.candidates).toEqual([]);
+    await target.click();
+    await page.keyboard.press("Delete");
+    await expect(outline).toHaveCount(0);
+    await verify.click();
+    await expect(outline).toHaveCount(0);
+    await expect(
+      page
+        .getByRole("status")
+        .filter({ hasText: "All entered values are correct." }),
+    ).toBeVisible();
+  });
+}
 
 test("fullscreen exposes pause/resume and clearing notes persists without changing values", async ({
   page,

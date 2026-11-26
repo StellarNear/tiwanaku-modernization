@@ -153,6 +153,85 @@ class PlayableAttemptTest {
     }
 
     @Test
+    void solutionCheckFlagsOnlyWrongFilledCellsWithoutRevealingOrChangingTheBoard() {
+        AttemptSnapshot empty = send("CHECK_SOLUTION", null, null);
+        assertArrayEquals(new int[0], empty.progress().conflicts());
+        assertFalse(empty.progress().started());
+        assertFalse(empty.progress().canUndo());
+
+        send("SET_VALUE", 0, 2);
+        assertArrayEquals(new int[0], send("CHECK", null, null).progress().conflicts());
+        AttemptSnapshot checked = send("CHECK_SOLUTION", null, null);
+        assertArrayEquals(new int[]{0}, checked.progress().conflicts());
+        assertArrayEquals(new int[]{2, 0, 3}, checked.values());
+        assertArrayEquals(new int[0], checked.progress().candidates());
+        assertNull(checked.progress().wrongEntryCount());
+        assertEquals(0, checked.progress().reveals());
+        assertEquals(1, checked.moveCount());
+        assertEquals(0, checked.progress().totalClicks());
+        assertArrayEquals(checked.progress().conflicts(), current().progress().conflicts());
+
+        send("SET_VALUE", 0, 1);
+        assertArrayEquals(new int[0], current().progress().conflicts());
+        assertEquals("", current().progress().helpMessage());
+        AttemptSnapshot correct = send("CHECK_SOLUTION", null, null);
+        assertArrayEquals(new int[0], correct.progress().conflicts());
+        assertArrayEquals(new int[]{1, 0, 3}, correct.values());
+        assertTrue(correct.progress().helpMessage().startsWith("All entered values are correct."));
+    }
+
+    @Test
+    void solutionCheckOverridesDuplicateDisplayEvenOnAFullIncorrectBoard() {
+        send("SHOW_CONFLICTS", null, 1);
+        send("SET_VALUE", 0, 3);
+        send("SET_VALUE", 1, 2);
+        assertArrayEquals(new int[]{0, 2}, current().progress().conflicts());
+        AttemptSnapshot checked = send("CHECK_SOLUTION", null, null);
+        assertArrayEquals(new int[]{0}, checked.progress().conflicts());
+        assertArrayEquals(new int[]{3, 2, 3}, checked.values());
+        assertEquals("PLAYING", checked.status());
+        assertTrue(checked.progress().showConflicts());
+        assertArrayEquals(new int[]{0, 2}, send("CHECK", null, null).progress().conflicts());
+    }
+
+    @Test
+    void undoAndRedoGroupSuccessiveCellValuesAndPreserveClicksAndTime() {
+        send("CYCLE_VALUE", 0, 1);
+        send("CYCLE_VALUE", 0, 1);
+        send("CYCLE_VALUE", 0, 1);
+        send("CYCLE_VALUE", 1, 1);
+        clock.advance(4_000);
+        timed("HEARTBEAT", 1, 4_000);
+        AttemptSnapshot undone = send("UNDO", null, null);
+        assertArrayEquals(new int[]{3, 0, 3}, undone.values());
+        assertEquals(4, undone.progress().totalClicks());
+        assertEquals(4, undone.moveCount());
+        assertEquals(4_000, undone.progress().elapsedMillis());
+        assertArrayEquals(new int[]{0, 0, 3}, send("UNDO", null, null).values());
+        AttemptSnapshot redone = send("REDO", null, null);
+        assertArrayEquals(new int[]{3, 0, 3}, redone.values());
+        assertEquals(4, redone.progress().totalClicks());
+        assertEquals(4_000, redone.progress().elapsedMillis());
+        AttemptSnapshot next = send("CYCLE_VALUE", 0, -1);
+        assertFalse(next.progress().canRedo());
+        assertEquals(5, next.progress().totalClicks());
+        assertArrayEquals(new int[]{3, 0, 3}, send("UNDO", null, null).values());
+    }
+
+    @Test
+    void returningToACellStartsANewGroupAndGroupingSurvivesSavedProgressReload() {
+        send("SET_VALUE", 0, 1);
+        send("SET_VALUE", 0, 2);
+        send("SET_VALUE", 0, 3);
+        send("SET_VALUE", 1, 1);
+        send("SET_VALUE", 0, 1);
+        assertArrayEquals(new int[]{3, 1, 3}, send("UNDO", null, null).values());
+        assertArrayEquals(new int[]{3, 0, 3}, send("UNDO", null, null).values());
+        assertArrayEquals(new int[]{0, 0, 3}, send("UNDO", null, null).values());
+        assertFalse(current().progress().canUndo());
+    }
+
+    @Test
     void cycleWrapsBothDirectionsAndCountsOnlyChangedNonzeroEntries() {
         assertEquals(3, send("CYCLE_VALUE", 0, -1).values()[0]);
         assertEquals(0, send("CYCLE_VALUE", 0, 1).values()[0]);
@@ -234,7 +313,7 @@ class PlayableAttemptTest {
         send("SET_VALUE", 0, 1);
         clock.advance(4_000);
         timed("PAUSE", 1, 4_000);
-        for (String type : new String[]{"SET_VALUE", "UNDO", "RESTORE_CHECKPOINT", "CANDIDATES", "CHECK"}) {
+        for (String type : new String[]{"SET_VALUE", "UNDO", "RESTORE_CHECKPOINT", "CANDIDATES", "CHECK", "CHECK_SOLUTION"}) {
             assertThrows(ApiException.class, () -> send(type, 0, 2), type);
         }
         clock.advance(3600_000);
@@ -302,7 +381,7 @@ class PlayableAttemptTest {
         assertEquals(id.toString(), result.resultId());
         assertEquals(3, result.moveCount());
         assertEquals(5_000, result.progress().elapsedMillis());
-        for (String type : new String[]{"UNDO", "PAUSE", "TOGGLE_NOTE", "CHECK", "REVEAL", "HEARTBEAT"}) {
+        for (String type : new String[]{"UNDO", "PAUSE", "TOGGLE_NOTE", "CHECK", "CHECK_SOLUTION", "REVEAL", "HEARTBEAT"}) {
             assertThrows(ApiException.class, () -> send(type, 0, 1), type);
         }
     }
