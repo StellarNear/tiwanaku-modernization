@@ -11,6 +11,8 @@ import {
   jsonBody,
   loadBootstrap,
   request,
+  saveLoadSchema,
+  savedGamesSchema,
 } from "../api";
 import type {
   AttemptSnapshot,
@@ -30,13 +32,12 @@ export const useGameStore = defineStore("game", () => {
   sessionStorage.setItem(sessionKey, editorSessionId);
   const bootstrap = ref<Bootstrap>();
   const attempt = ref<AttemptSnapshot>();
-  /** Mouse-wheel scratch notes: browser-only, never sent to Java, so they never count as clicks. */
   const wheelNotes = ref<Record<number, number>>({});
   const wheelNotesKey = (id: string) => `tiwanaku.wheelNotes.${id}`;
   const notesStore: Storage | undefined =
     typeof localStorage === "undefined" ? undefined : localStorage;
   watch(
-    () => [attempt.value?.attemptId, attempt.value?.status] as const,
+    [() => attempt.value?.attemptId, () => attempt.value?.status],
     ([id, status]) => {
       if (!id) {
         wheelNotes.value = {};
@@ -45,9 +46,12 @@ export const useGameStore = defineStore("game", () => {
         wheelNotes.value = {};
       } else {
         try {
-          const saved = JSON.parse(
-            notesStore?.getItem(wheelNotesKey(id)) ?? "{}",
-          ) as Record<string, unknown>;
+          const serverNotes = attempt.value?.wheelNotes;
+          const saved: Record<string, unknown> = serverNotes
+            ? Object.fromEntries(
+                serverNotes.map((value, cell) => [cell, value]),
+              )
+            : JSON.parse(notesStore?.getItem(wheelNotesKey(id)) ?? "{}");
           wheelNotes.value = Object.fromEntries(
             Object.entries(saved).filter(
               ([cell, value]) =>
@@ -63,14 +67,54 @@ export const useGameStore = defineStore("game", () => {
       }
     },
   );
+  let notesWrite: Promise<boolean> | undefined;
+  let notesFailed = false;
+  function persistWheelNotes(
+    id: string,
+    notes: Record<number, number>,
+    cells: number,
+  ) {
+    const values = Array.from({ length: cells }, (_, cell) => notes[cell] ?? 0);
+    const queued = (notesWrite ?? Promise.resolve(true)).then(async () => {
+      if (!bootstrap.value || !connected.value) {
+        errorMessage.value =
+          "Could not save scratch notes: reconnect and retry.";
+        return false;
+      }
+      try {
+        await request(
+          bootstrap.value,
+          `/api/v1/saves/attempts/${id}/wheel-notes`,
+          attemptSchema,
+          {
+            method: "POST",
+            body: JSON.stringify({ editorSessionId, notes: values }),
+          },
+        );
+        return true;
+      } catch (error) {
+        report(error);
+        return false;
+      }
+    });
+    const tracked = queued.then((success) => {
+      notesFailed = !success;
+      if (notesWrite === tracked) notesWrite = undefined;
+      return success;
+    });
+    notesWrite = tracked;
+    return tracked;
+  }
   function saveWheelNotes(next: Record<number, number>) {
-    const id = attempt.value?.attemptId;
+    const current = attempt.value;
+    const id = current?.attemptId;
     if (id) {
       if (Object.keys(next).length)
         notesStore?.setItem(wheelNotesKey(id), JSON.stringify(next));
       else notesStore?.removeItem(wheelNotesKey(id));
     }
     wheelNotes.value = next;
+    if (id && current) void persistWheelNotes(id, next, current.values.length);
   }
   /** Wheel up counts 1, 2, … region size, then clears; wheel down counts backwards like right-click. */
   function stepWheelNote(cell: number, direction: 1 | -1) {
@@ -115,6 +159,7 @@ export const useGameStore = defineStore("game", () => {
   const maxRegionSize = ref(5);
   const difficulty = ref("EASY");
   const shape = ref<TileShape>("SQUARE");
+  const playerTag = ref("");
   const statusMessage = ref("Connect to the local game server.");
   const errorMessage = ref("");
   const connected = ref(false);
@@ -175,6 +220,7 @@ export const useGameStore = defineStore("game", () => {
   function adopt(snapshot: AttemptSnapshot, resetClock = false) {
     const previous = attempt.value;
     attempt.value = snapshot;
+    playerTag.value = snapshot.playerTag ?? "";
     timingSequence = Math.max(timingSequence, snapshot.progress.timingSequence);
     if (
       resetClock ||
@@ -301,6 +347,14 @@ export const useGameStore = defineStore("game", () => {
           creationSchema.parse(payload);
           uncertain = { path: parsed.path, body: parsed.body };
           outcomeUnknown.value = true;
+        } else if (
+          /^\/api\/v1\/saves\/(?:current|[a-f0-9-]{36})\/load$/.test(
+            parsed.path,
+          )
+        ) {
+          saveLoadSchema.parse(payload);
+          uncertain = { path: parsed.path, body: parsed.body };
+          outcomeUnknown.value = true;
         } else {
           throw new ContractError(
             "The pending action path is invalid; keep it for diagnosis.",
@@ -387,7 +441,7 @@ export const useGameStore = defineStore("game", () => {
     }
   }
 
-  async function startPuzzle(): Promise<boolean> {
+  async function startPuzzle(player = playerTag.value): Promise<boolean> {
     if (
       !connected.value ||
       pending.value ||
@@ -442,6 +496,7 @@ export const useGameStore = defineStore("game", () => {
           requestId: crypto.randomUUID(),
           generationJobId: job.value.jobId,
           editorSessionId,
+          playerTag: player,
         }),
       );
       adopt(created, true);
@@ -482,6 +537,18 @@ export const useGameStore = defineStore("game", () => {
 
   async function command(type: CommandType, value?: number) {
     const cell = selectedCell.value;
+    if ((notesWrite && !(await notesWrite)) || notesFailed) {
+      const current = attempt.value;
+      if (
+        !current ||
+        !(await persistWheelNotes(
+          current.attemptId,
+          wheelNotes.value,
+          current.values.length,
+        ))
+      )
+        return;
+    }
     if (type === "HEARTBEAT") {
       if (heartbeatInFlight) return heartbeatInFlight;
       const run = runCommand(type, value, cell);
@@ -629,6 +696,7 @@ export const useGameStore = defineStore("game", () => {
     )
       return;
     pauseRequested.value = true;
+    if (notesWrite) await notesWrite;
     if (!pending.value) await command("PAUSE");
   }
   async function resume() {
@@ -689,6 +757,7 @@ export const useGameStore = defineStore("game", () => {
           requestId: crypto.randomUUID(),
           restartAttemptId: current.attemptId,
           editorSessionId,
+          playerTag: playerTag.value,
         }),
       );
       adopt(snapshot, true);
@@ -705,6 +774,106 @@ export const useGameStore = defineStore("game", () => {
     }
   }
 
+  async function saveGame(tag: string): Promise<boolean> {
+    if (heartbeatInFlight) await heartbeatInFlight;
+    if (
+      !bootstrap.value ||
+      !attempt.value ||
+      pending.value ||
+      outcomeUnknown.value ||
+      !ownsEditor.value
+    )
+      return false;
+    if (
+      !(await persistWheelNotes(
+        attempt.value.attemptId,
+        wheelNotes.value,
+        attempt.value.values.length,
+      ))
+    )
+      return false;
+    if (attempt.value.status === "PLAYING") await command("HEARTBEAT");
+    if (
+      !bootstrap.value ||
+      !attempt.value ||
+      pending.value ||
+      !connected.value ||
+      outcomeUnknown.value
+    )
+      return false;
+    if (notesWrite && !(await notesWrite)) return false;
+    pending.value = true;
+    stopClock();
+    try {
+      await request(
+        bootstrap.value,
+        `/api/v1/saves/attempts/${attempt.value.attemptId}`,
+        savedGamesSchema,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            editorSessionId,
+            expectedRevision: attempt.value.revision,
+            playerTag: tag,
+          }),
+        },
+      );
+      playerTag.value = tag;
+      attempt.value.playerTag = tag;
+      statusMessage.value = "Manual save updated.";
+      return true;
+    } catch (error) {
+      report(error);
+      return false;
+    } finally {
+      pending.value = false;
+      if (attempt.value) adopt(attempt.value);
+    }
+  }
+
+  async function loadSavedGame(id: string): Promise<boolean> {
+    if (
+      !bootstrap.value ||
+      !connected.value ||
+      pending.value ||
+      outcomeUnknown.value
+    )
+      return false;
+    if ((notesWrite && !(await notesWrite)) || notesFailed) return false;
+    pending.value = true;
+    ++epoch;
+    try {
+      const snapshot = await mutate(
+        `/api/v1/saves/${id}/load`,
+        jsonBody(saveLoadSchema, {
+          requestId: crypto.randomUUID(),
+          editorSessionId,
+        }),
+      );
+      sessionStorage.setItem(attemptKey, snapshot.attemptId);
+      selectedCell.value = undefined;
+      pauseRequested.value = false;
+      adopt(snapshot, true);
+      statusMessage.value = "Saved game loaded. Resume to play.";
+      return true;
+    } catch (error) {
+      report(error);
+      return false;
+    } finally {
+      pending.value = false;
+    }
+  }
+
+  function forgetCurrent(id: string | null) {
+    if (!id || attempt.value?.attemptId !== id) return;
+    ++epoch;
+    stopClock();
+    sessionStorage.removeItem(attemptKey);
+    attempt.value = undefined;
+    selectedCell.value = undefined;
+    statusMessage.value = "Current game removed.";
+  }
+
   return {
     attempt,
     wheelNotes,
@@ -718,6 +887,7 @@ export const useGameStore = defineStore("game", () => {
     maxRegionSize,
     difficulty,
     shape,
+    playerTag,
     statusMessage,
     errorMessage,
     connected,
@@ -745,6 +915,9 @@ export const useGameStore = defineStore("game", () => {
     refreshAttempt,
     startPuzzle,
     cancelGeneration,
+    saveGame,
+    loadSavedGame,
+    forgetCurrent,
     enterValue: (value: number) =>
       command(
         noteMode.value && value !== 0 ? "TOGGLE_NOTE" : "SET_VALUE",

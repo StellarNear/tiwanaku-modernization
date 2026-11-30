@@ -399,6 +399,12 @@ h1 em {
   font-size: 14px;
   line-height: 1.7;
 }
+.setup-shell .intro {
+  padding: 24px 0 16px;
+}
+.setup-shell .intro h1 {
+  font-size: clamp(32px, 4vw, 44px);
+}
 
 .game-panel {
   display: grid;

@@ -64,7 +64,7 @@ async function connectedStore() {
 }
 
 describe("Java-authoritative snapshot store", () => {
-  it("clears persisted scratch notes only for the current puzzle without a Java command", async () => {
+  it("clears scratch notes for the current puzzle and persists them", async () => {
     const key = `tiwanaku.wheelNotes.${fixture.attemptId}`;
     const otherKey = "tiwanaku.wheelNotes.other-puzzle";
     localStorage.setItem(key, JSON.stringify({ 0: 2 }));
@@ -73,13 +73,17 @@ describe("Java-authoritative snapshot store", () => {
     expect(game.wheelNotes).toEqual({ 0: 2 });
     const values = [...game.attempt!.values];
     const revision = game.attempt!.revision;
+    fetchMock.mockResolvedValueOnce(Response.json(fixture));
     game.clearWheelNotes();
     expect(game.wheelNotes).toEqual({});
     expect(localStorage.getItem(key)).toBeNull();
     expect(localStorage.getItem(otherKey)).toBe('{"0":1}');
     expect(game.attempt!.values).toEqual(values);
     expect(game.attempt!.revision).toBe(revision);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body))).toMatchObject({
+      notes: [0, 0],
+    });
   });
 
   it("retains displayed notes and reports failure when storage rejects clearing", async () => {

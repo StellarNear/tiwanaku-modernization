@@ -60,6 +60,27 @@ const winPlayer = ref("");
 const winPlayers = ref<string[]>([]);
 const winMessage = ref("");
 const winBusy = ref(false);
+const saveDialog = ref<HTMLDialogElement>();
+const savePlayer = ref("");
+const savePlayers = ref<string[]>([]);
+const saveError = ref("");
+async function openSaveDialog() {
+  savePlayer.value = game.playerTag;
+  saveError.value = "";
+  saveDialog.value?.showModal();
+  try {
+    savePlayers.value = await loadPlayers([savePlayer.value]);
+  } catch (error) {
+    saveError.value =
+      error instanceof Error ? error.message : "Could not load players.";
+  }
+}
+async function saveGame() {
+  if (await game.saveGame(savePlayer.value)) saveDialog.value?.close();
+  else
+    saveError.value =
+      game.errorMessage || "Could not save this game. Try again.";
+}
 watch(
   () => [game.attempt?.attemptId, game.attempt?.status] as const,
   async ([id, status], previous) => {
@@ -70,7 +91,7 @@ watch(
       previous[1] === "COMPLETED"
     )
       return;
-    winPlayer.value = data.settings?.playerTag ?? "";
+    winPlayer.value = game.attempt?.playerTag ?? data.settings?.playerTag ?? "";
     winMessage.value = "";
     if (!win.value?.open) win.value?.showModal();
     try {
@@ -278,6 +299,18 @@ onUnmounted(() => {
       <div class="play-toolbar">
         <RouterLink to="/setup">New puzzle</RouterLink>
         <button
+          :disabled="
+            !game.connected ||
+            !game.ownsEditor ||
+            game.pending ||
+            game.outcomeUnknown ||
+            game.attempt.status === 'COMPLETED'
+          "
+          @click="openSaveDialog"
+        >
+          Save game
+        </button>
+        <button
           :disabled="!game.connected || game.outcomeUnknown"
           @click="restart"
         >
@@ -290,6 +323,22 @@ onUnmounted(() => {
           Take control of this game
         </button>
       </div>
+      <dialog ref="saveDialog" aria-labelledby="save-title">
+        <h2 id="save-title">Save game</h2>
+        <p>This updates the manual save for this game.</p>
+        <PlayerPicker
+          :current="savePlayer"
+          :players="savePlayers"
+          :disabled="game.pending"
+          label="Player for this save"
+          @pick="savePlayer = $event"
+        />
+        <p v-if="saveError" class="error" role="alert">{{ saveError }}</p>
+        <button :disabled="game.pending" @click="saveGame">Save</button>
+        <button :disabled="game.pending" @click="saveDialog?.close()">
+          Cancel
+        </button>
+      </dialog>
       <p v-if="game.attempt.status === 'SUSPENDED'">
         Paused. Resume explicitly; paused and closed time is not counted.
       </p>

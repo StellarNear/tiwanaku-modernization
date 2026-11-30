@@ -95,6 +95,8 @@ export const attemptSchema = z
     editorSessionId: z.string().min(16).max(128),
     editorLeaseExpiresAt: z.iso.datetime({ offset: true }).nullable(),
     moveCount: integer,
+    playerTag: z.string().nullable().optional(),
+    wheelNotes: z.array(integer.max(9)).max(240).nullable().optional(),
     progress: progressSchema,
     puzzleSettings: z
       .object({
@@ -134,6 +136,10 @@ export const attemptSchema = z
       });
       return;
     }
+    if (attempt.wheelNotes && attempt.wheelNotes.length !== cells) {
+      context.addIssue({ code: "custom", message: "Invalid scratch notes" });
+      return;
+    }
     const sizes = new Map<number, number>();
     for (const id of attempt.regionIds) sizes.set(id, (sizes.get(id) ?? 0) + 1);
     if (
@@ -142,7 +148,12 @@ export const attemptSchema = z
           mask >= 2 ** (sizes.get(attempt.regionIds[index]) ?? 0) ||
           (mask !== 0 && attempt.values[index] !== 0),
       ) ||
-      attempt.progress.conflicts.some((index) => index >= cells)
+      attempt.progress.conflicts.some((index) => index >= cells) ||
+      attempt.wheelNotes?.some(
+        (note, index) =>
+          note > (sizes.get(attempt.regionIds[index]) ?? 0) ||
+          (note !== 0 && attempt.givens[index] !== 0),
+      )
     ) {
       context.addIssue({
         code: "custom",
@@ -224,12 +235,31 @@ export const creationSchema = z
     generationJobId: z.uuid().optional(),
     restartAttemptId: z.uuid().optional(),
     editorSessionId: editorSession,
+    playerTag: z
+      .string()
+      .regex(/^[A-Za-z]{0,3}$/)
+      .optional(),
   })
   .refine(
     (value) =>
       Boolean(value.generationJobId) !== Boolean(value.restartAttemptId),
     "Choose generation or restart",
   );
+export const savedGameSchema = z.strictObject({
+  id: z.union([z.literal("current"), z.uuid()]),
+  current: z.boolean(),
+  attemptId: z.uuid().nullable(),
+  playerTag: z.string().nullable(),
+  savedAt: z.iso.datetime({ offset: true }),
+  columns: integer,
+  rows: integer,
+  difficulty: difficultySchema.nullable(),
+});
+export const savedGamesSchema = z.array(savedGameSchema);
+export const saveLoadSchema = z.strictObject({
+  requestId: identifier,
+  editorSessionId: editorSession,
+});
 export const generationSchema = z
   .strictObject({
     columns: integer.min(1).max(240),

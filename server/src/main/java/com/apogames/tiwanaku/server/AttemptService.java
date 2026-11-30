@@ -14,6 +14,7 @@ import org.springframework.context.event.EventListener;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -100,6 +101,13 @@ public final class AttemptService {
                     request.editorSessionId(),
                     Timestamp.from(leaseExpiresAt),
                     json(progress));
+            String playerTag = request.playerTag() == null
+                    ? jdbc.queryForObject("SELECT settings_json FROM local_settings WHERE singleton_id=1",
+                            (rs, row) -> fromJson(rs.getString(1), LocalSettings.class).playerTag())
+                    : request.playerTag().toUpperCase(java.util.Locale.ROOT);
+            jdbc.update("UPDATE attempts SET game_id=?, player_tag=? WHERE attempt_id=?",
+                    attemptId.toString(), playerTag, attemptId.toString());
+            jdbc.update("UPDATE current_game SET attempt_id=? WHERE singleton_id=1", attemptId.toString());
             jdbc.update(
                     """
                     INSERT INTO creation_receipts (request_id, payload_hash, attempt_id)
@@ -265,13 +273,17 @@ public final class AttemptService {
                         JOIN puzzles p ON p.puzzle_id=a.puzzle_id WHERE r.attempt_id=?
                         """, puzzle.definition().columns() + "x" + puzzle.definition().rows(),
                         progress.elapsedMillis,
-                        jdbc.queryForObject("SELECT settings_json FROM local_settings WHERE singleton_id=1",
-                                (rs, row) -> fromJson(rs.getString(1), LocalSettings.class).playerTag()),
+                        attempt.get("PLAYER_TAG") == null
+                                ? jdbc.queryForObject("SELECT settings_json FROM local_settings WHERE singleton_id=1",
+                                    (rs, row) -> fromJson(rs.getString(1), LocalSettings.class).playerTag())
+                                : attempt.get("PLAYER_TAG"),
                         progress.legacyAccuracy() == null ? "direct-entry-v1" : "legacy-clicks-v1",
                         moveCount, progress.legacyAccuracy(), progress.totalClicks, progress.totalMissClicks,
                         json(progress), attemptId.toString());
                 jdbc.update("UPDATE results SET player_tag=(SELECT player_tag FROM history_entries WHERE record_id=?) WHERE attempt_id=?",
                         attemptId.toString(), attemptId.toString());
+                jdbc.update("UPDATE current_game SET attempt_id=NULL WHERE singleton_id=1 AND attempt_id=?",
+                        attemptId.toString());
             }
             AttemptSnapshot response = load(attemptId);
             if (command.type() != AttemptCommand.CommandType.HEARTBEAT) jdbc.update(
@@ -287,6 +299,123 @@ public final class AttemptService {
                     nextRevision);
             return response;
         });
+    }
+
+    public record SavedGame(String id, boolean current, String attemptId, String playerTag, String savedAt,
+                            int columns, int rows, String difficulty) { }
+
+    public AttemptSnapshot saveWheelNotes(UUID id, SavedGameController.WheelNotesRequest request) {
+        return transactions.execute(status -> {
+            Map<String, Object> row = lockAttempt(id);
+            if ("COMPLETED".equals(row.get("STATUS"))) throw ApiException.conflict("Completed games cannot be edited");
+            if (!request.editorSessionId().equals(row.get("EDITOR_SESSION_ID"))
+                    || timestamp(row.get("EDITOR_LEASE_EXPIRES_AT")) == null
+                    || !timestamp(row.get("EDITOR_LEASE_EXPIRES_AT")).isAfter(clock.now()))
+                throw ApiException.conflict("The editor lease expired or belongs to another tab");
+            PuzzleDefinition puzzle = loadPuzzle((String) row.get("PUZZLE_ID")).definition();
+            if (request.notes().length != puzzle.cellCount()) throw ApiException.badRequest("Invalid scratch notes");
+            for (int i = 0; i < request.notes().length; i++) {
+                if (request.notes()[i] < 0 || request.notes()[i] > puzzle.regionSizeAt(i)
+                        || (puzzle.givenAt(i) != 0 && request.notes()[i] != 0))
+                    throw ApiException.badRequest("Invalid scratch notes");
+            }
+            jdbc.update("UPDATE attempts SET wheel_notes=?, updated_at=CURRENT_TIMESTAMP WHERE attempt_id=?",
+                    json(request.notes()), id.toString());
+            return load(id);
+        });
+    }
+
+    public List<SavedGame> savedGames() {
+        return jdbc.query("""
+                SELECT 'current' AS save_id, TRUE AS is_current, a.attempt_id, a.player_tag, a.updated_at AS saved_at,
+                       p.columns_count, p.rows_count, p.generation_json
+                FROM current_game c JOIN attempts a ON a.attempt_id=c.attempt_id
+                JOIN puzzles p ON p.puzzle_id=a.puzzle_id WHERE a.status <> 'COMPLETED'
+                UNION ALL
+                SELECT s.game_id, FALSE, NULL, s.player_tag, s.saved_at, p.columns_count, p.rows_count, p.generation_json
+                FROM saved_games s JOIN puzzles p ON p.puzzle_id=s.puzzle_id
+                ORDER BY saved_at DESC
+                """, (rs, row) -> {
+            String settings = rs.getString("generation_json");
+            return new SavedGame(rs.getString("save_id"), rs.getBoolean("is_current"), rs.getString("attempt_id"),
+                    rs.getString("player_tag"), rs.getObject("saved_at", java.time.OffsetDateTime.class).toInstant().toString(),
+                    rs.getInt("columns_count"), rs.getInt("rows_count"),
+                    settings == null ? null : fromJson(settings, HistoryEntry.PuzzleSettings.class).difficulty());
+        });
+    }
+
+    public void saveGame(UUID id, SavedGameController.SaveRequest request) {
+        transactions.executeWithoutResult(status -> {
+            Map<String, Object> row = lockAttempt(id);
+            if ("COMPLETED".equals(row.get("STATUS"))) throw ApiException.conflict("Completed games cannot be saved");
+            if (!request.editorSessionId().equals(row.get("EDITOR_SESSION_ID"))
+                    || timestamp(row.get("EDITOR_LEASE_EXPIRES_AT")) == null
+                    || !timestamp(row.get("EDITOR_LEASE_EXPIRES_AT")).isAfter(clock.now()))
+                throw ApiException.conflict("The editor lease expired or belongs to another tab");
+            if (request.expectedRevision() != ((Number) row.get("REVISION")).longValue())
+                throw ApiException.conflict("The attempt changed; reload before saving");
+            String tag = request.playerTag().toUpperCase(java.util.Locale.ROOT);
+            String gameId = jdbc.queryForObject("SELECT COALESCE(game_id,attempt_id) FROM attempts WHERE attempt_id=?", String.class, id.toString());
+            GameProgress progress = progress(row, intArray(text(row.get("VALUES_SNAPSHOT"))).length);
+            progress.timerProcessId = null;
+            jdbc.update("""
+                    MERGE INTO saved_games(game_id,puzzle_id,values_snapshot,progress_json,move_count,player_tag,wheel_notes,saved_at)
+                    KEY(game_id) VALUES(?,?,?,?,?,?,?,CURRENT_TIMESTAMP)
+                    """, gameId, row.get("PUZZLE_ID"), text(row.get("VALUES_SNAPSHOT")), json(progress),
+                    row.get("MOVE_COUNT"), tag, row.get("WHEEL_NOTES"));
+            jdbc.update("UPDATE attempts SET player_tag=? WHERE attempt_id=?", tag, id.toString());
+        });
+    }
+
+    public synchronized AttemptSnapshot loadGame(String id, SavedGameController.LoadRequest request) {
+        if (!id.equals("current")) {
+            try { UUID.fromString(id); } catch (IllegalArgumentException ex) { throw ApiException.badRequest("Invalid save ID"); }
+        }
+        String payloadHash = hash(id + ":" + json(request));
+        return transactions.execute(status -> {
+            Map<String, Object> receipt = queryOptional("SELECT payload_hash,attempt_id FROM creation_receipts WHERE request_id=?",
+                    request.requestId());
+            if (receipt != null) {
+                if (!payloadHash.equals(receipt.get("PAYLOAD_HASH")))
+                    throw ApiException.conflict("The request ID was already used with a different payload");
+                return load(UUID.fromString((String) receipt.get("ATTEMPT_ID")));
+            }
+            jdbc.queryForMap("SELECT singleton_id FROM current_game WHERE singleton_id=1 FOR UPDATE");
+            Map<String, Object> source = id.equals("current")
+                    ? queryOptional("""
+                        SELECT COALESCE(a.game_id,a.attempt_id) AS game_id,a.puzzle_id,a.values_snapshot,a.progress_json,a.move_count,a.player_tag,a.status,a.wheel_notes
+                        FROM current_game c JOIN attempts a ON a.attempt_id=c.attempt_id
+                        WHERE a.status <> 'COMPLETED' FOR UPDATE
+                        """)
+                    : queryOptional("SELECT * FROM saved_games WHERE game_id=? FOR UPDATE", id);
+            if (source == null) throw ApiException.notFound("Saved game not found");
+            int[] values = intArray(text(source.get("VALUES_SNAPSHOT")));
+            GameProgress progress = progress(source, values.length);
+            progress.timerProcessId = null;
+            UUID newId = UUID.randomUUID();
+            jdbc.update("""
+                    INSERT INTO attempts(attempt_id,puzzle_id,values_snapshot,status,revision,editor_session_id,
+                        editor_lease_expires_at,move_count,progress_json,game_id,player_tag,wheel_notes)
+                    VALUES(?,?,?,'SUSPENDED',0,?,?,?,?,?,?,?)
+                    """, newId.toString(), source.get("PUZZLE_ID"), json(values), request.editorSessionId(),
+                    Timestamp.from(clock.now().plusSeconds(EDITOR_LEASE_SECONDS)), source.get("MOVE_COUNT"),
+                    json(progress), source.get("GAME_ID"), source.get("PLAYER_TAG"), source.get("WHEEL_NOTES"));
+            jdbc.update("UPDATE current_game SET attempt_id=? WHERE singleton_id=1", newId.toString());
+            jdbc.update("INSERT INTO creation_receipts(request_id,payload_hash,attempt_id) VALUES(?,?,?)",
+                    request.requestId(), payloadHash, newId.toString());
+            return load(newId);
+        });
+    }
+
+    public void deleteGame(String id) {
+        if (id.equals("current")) {
+            if (jdbc.update("UPDATE current_game SET attempt_id=NULL WHERE singleton_id=1 AND attempt_id IS NOT NULL") != 1)
+                throw ApiException.notFound("Current game not found");
+        } else {
+            try { UUID.fromString(id); } catch (IllegalArgumentException ex) { throw ApiException.badRequest("Invalid save ID"); }
+            if (jdbc.update("DELETE FROM saved_games WHERE game_id=?", id) != 1)
+                throw ApiException.notFound("Saved game not found");
+        }
     }
 
     public ResultSnapshot result(UUID attemptId) {
@@ -329,7 +458,7 @@ public final class AttemptService {
         int updated = jdbc.update(
                 """
                 UPDATE attempts
-                SET editor_lease_expires_at = ?, updated_at = CURRENT_TIMESTAMP
+                SET editor_lease_expires_at = ?
                 WHERE attempt_id = ? AND editor_session_id = ?
                 """,
                 Timestamp.from(clock.now().plusSeconds(EDITOR_LEASE_SECONDS)),
@@ -351,7 +480,7 @@ public final class AttemptService {
             return jdbc.queryForMap(
                     """
                     SELECT attempt_id, puzzle_id, values_snapshot, status, revision, editor_session_id,
-                           editor_lease_expires_at, move_count, progress_json
+                           editor_lease_expires_at, move_count, progress_json, player_tag, wheel_notes
                     FROM attempts WHERE attempt_id = ? FOR UPDATE
                     """,
                     attemptId.toString());
@@ -364,7 +493,7 @@ public final class AttemptService {
         Map<String, Object> attempt = queryOptional(
                 """
                 SELECT attempt_id, puzzle_id, values_snapshot, status, revision, editor_session_id,
-                       editor_lease_expires_at, move_count, progress_json
+                       editor_lease_expires_at, move_count, progress_json, player_tag, wheel_notes
                 FROM attempts WHERE attempt_id = ?
                 """,
                 attemptId.toString());
@@ -388,7 +517,9 @@ public final class AttemptService {
                 ((Number) attempt.get("MOVE_COUNT")).intValue(),
                 snapshot(progress(attempt, puzzle.definition().cellCount()), "COMPLETED".equals(attempt.get("STATUS"))),
                 puzzle.settings(),
-                cellPolygons(puzzle.definition()));
+                cellPolygons(puzzle.definition()),
+                (String) attempt.get("PLAYER_TAG"),
+                attempt.get("WHEEL_NOTES") == null ? null : intArray(text(attempt.get("WHEEL_NOTES"))));
     }
 
     private static double[][] cellPolygons(PuzzleDefinition definition) {

@@ -1,4 +1,4 @@
-# Tiwanaku
+# Tiwanaku 1.1.0
 
 Tiwanaku is a local Java 25 game with a Vue 3 interface served at
 `http://localhost:8080`. The browser UI is bundled into the application JAR;
@@ -104,6 +104,20 @@ Cancellation and exhausted time/node budgets never
 certify a partial result; failure is reported rather than weakening the guarantees.
 
 ## Playing and leaderboard
+
+Choose the player on the new-puzzle screen. **Save game** records or replaces
+one manual snapshot for that game, including the player, board, notes, undo
+history, checkpoint and elapsed time. The load menu lists manual snapshots and
+the latest automatically saved current game, with dates and players; each entry
+can be deleted. Loading creates a paused playable copy. Starting or loading a
+game replaces the single current game, and completing it removes that automatic
+entry without deleting its manual snapshot. The player can still be changed on
+the victory screen. A logical history export does not include saved games; keep
+the data directory or a physical database backup to preserve them.
+
+The new-puzzle screen groups **Return to saved game** and **Load game** beside
+its heading, separate from map creation. On desktop, map settings and difficulty
+guidance appear side by side; narrow screens stack them above **Generate puzzle**.
 
 The timer continues while the game page is open, including when switching browser
 tabs or alt-tabbing. Use **Pause game** to stop it deliberately. Leaving the play

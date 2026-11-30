@@ -84,6 +84,132 @@ async function openGame(
   return { board, headers, editorSessionId };
 }
 
+test("manual and current saves restore the board, notes and player", async ({
+  page,
+  request,
+}) => {
+  const { board } = await openGame(page, request);
+  const editable = board.givens
+    .map((value, index) => (value === 0 ? index : -1))
+    .filter((index) => index >= 0);
+  const noteCell = page.locator(".cell").nth(editable[0]);
+  const valueCell = page.locator(".cell").nth(editable[1]);
+  await noteCell.hover();
+  await page.mouse.wheel(0, -100);
+  await expect(noteCell.locator(".wheel-note")).toHaveText("1");
+  await page.getByRole("button", { name: "Save game", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Save game" });
+  await dialog.getByLabel("Player for this save").selectOption("__new__");
+  await dialog.getByLabel("New player tag").fill("ABC");
+  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  await valueCell.click();
+  await page.keyboard.press("1");
+  await expect(valueCell.locator(".cell-value")).toHaveText("1");
+  await page
+    .getByLabel("Main navigation")
+    .getByRole("link", { name: "New puzzle", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Load game", exact: true }).click();
+  const current = page.locator("li").filter({ hasText: "Current (automatic)" });
+  const manual = page.locator("li").filter({ hasText: "Manual save" });
+  await expect(current).toContainText("ABC");
+  await expect(manual).toContainText("ABC");
+  await manual.getByRole("button", { name: "Load", exact: true }).click();
+  await expect(page.locator(".board-meta")).toContainText("SUSPENDED");
+  await expect(
+    page.locator(".cell").nth(editable[0]).locator(".wheel-note"),
+  ).toHaveText("1");
+  await expect(
+    page.locator(".cell").nth(editable[1]).locator(".cell-value"),
+  ).toHaveCount(0);
+  await page
+    .getByLabel("Main navigation")
+    .getByRole("link", { name: "New puzzle", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Load game", exact: true }).click();
+  page.once("dialog", (confirmation) => confirmation.accept());
+  await page
+    .locator("li")
+    .filter({ hasText: "Manual save" })
+    .getByRole("button", { name: "Delete", exact: true })
+    .click();
+  await expect(
+    page.locator("li").filter({ hasText: "Manual save" }),
+  ).toHaveCount(0);
+  page.once("dialog", (confirmation) => confirmation.accept());
+  await page
+    .locator("li")
+    .filter({ hasText: "Current (automatic)" })
+    .getByRole("button", { name: "Delete", exact: true })
+    .click();
+  await expect(page.getByText("No saved games.")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Return to saved game" }),
+  ).toHaveCount(0);
+});
+
+test("the selected player is attached when generating a puzzle", async ({
+  page,
+}) => {
+  await page.goto("/setup");
+  await page.getByLabel("Player for new puzzle").selectOption("__new__");
+  await page.getByLabel("New player tag").fill("XYZ");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByLabel("BOARD", { exact: true }).selectOption("3x3");
+  await page.getByRole("button", { name: /generate puzzle/i }).click();
+  await expect(page).toHaveURL(/\/play$/);
+  await page
+    .getByLabel("Main navigation")
+    .getByRole("link", { name: "New puzzle" })
+    .click();
+  await page.getByRole("button", { name: "Load game", exact: true }).click();
+  await expect(
+    page.locator("li").filter({ hasText: "Current (automatic)" }),
+  ).toContainText("XYZ");
+});
+
+test("setup separates game shortcuts and adapts to desktop and mobile", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/setup");
+  const panel = page.getByRole("region", { name: "New puzzle", exact: true });
+  await expect(
+    panel.getByRole("button", { name: /generate puzzle/i }),
+  ).toBeEnabled();
+  const settings = panel.locator(".setup-choices");
+  const guide = panel.getByRole("complementary", {
+    name: "About this difficulty",
+  });
+  const desktop = await panel.boundingBox();
+  expect(desktop!.width).toBeGreaterThan(900);
+  const settingsBox = await settings.boundingBox();
+  const guideBox = await guide.boundingBox();
+  expect(guideBox!.x).toBeGreaterThanOrEqual(
+    settingsBox!.x + settingsBox!.width,
+  );
+  const shortcuts = panel.getByLabel("Game shortcuts");
+  await expect(
+    shortcuts.getByRole("button", { name: "Load game" }),
+  ).toBeVisible();
+  await expect(
+    panel
+      .locator(".generation-actions")
+      .getByRole("button", { name: "Load game" }),
+  ).toHaveCount(0);
+  await page.setViewportSize({ width: 375, height: 812 });
+  const mobileSettings = await settings.boundingBox();
+  const mobileGuide = await guide.boundingBox();
+  expect(mobileGuide!.y).toBeGreaterThanOrEqual(
+    mobileSettings!.y + mobileSettings!.height,
+  );
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(375);
+});
+
 test("left/right board clicks cycle values and count clicks in the HUD", async ({
   page,
   request,

@@ -67,6 +67,67 @@ class PlayableAttemptTest {
     }
 
     @Test
+    void manualSaveIsUpdatedPerGameAndSurvivesLoadingAndCompletion() {
+        jdbc.update("UPDATE attempts SET game_id=?, player_tag='ABC' WHERE attempt_id=?", id.toString(), id.toString());
+        jdbc.update("UPDATE current_game SET attempt_id=? WHERE singleton_id=1", id.toString());
+        send("TOGGLE_NOTE", 1, 2);
+        send("SET_VALUE", 0, 1);
+        service.saveWheelNotes(id, new SavedGameController.WheelNotesRequest(EDITOR, new int[]{0, 2, 0}));
+        service.saveGame(id, new SavedGameController.SaveRequest(EDITOR, current().revision(), "abc"));
+        assertTrue(service.savedGames().stream().anyMatch(save -> save.id().equals(id.toString()) && save.playerTag().equals("ABC")));
+        var request = new SavedGameController.LoadRequest(UUID.randomUUID().toString(), EDITOR);
+        AttemptSnapshot loaded = service.loadGame(id.toString(), request);
+        assertEquals(loaded.attemptId(), service.loadGame(id.toString(), request).attemptId());
+        assertEquals("SUSPENDED", loaded.status());
+        assertArrayEquals(new int[]{1, 0, 3}, loaded.values());
+        assertArrayEquals(new int[]{0, 2, 0}, loaded.progress().notes());
+        assertArrayEquals(new int[]{0, 2, 0}, loaded.wheelNotes());
+        UUID loadedId = UUID.fromString(loaded.attemptId());
+        service.command(loadedId, new AttemptCommand("resume-save", loaded.revision(), EDITOR,
+                AttemptCommand.CommandType.RESUME, null, null));
+        AttemptSnapshot finished = service.command(loadedId, new AttemptCommand("finish-save",
+                service.get(loadedId, EDITOR).revision(), EDITOR, AttemptCommand.CommandType.SET_VALUE, 1, 2));
+        assertEquals("COMPLETED", finished.status());
+        assertEquals("ABC", service.result(loadedId).playerTag());
+        assertFalse(service.savedGames().stream().anyMatch(AttemptService.SavedGame::current));
+        assertTrue(service.savedGames().stream().anyMatch(save -> save.id().equals(id.toString())));
+        service.deleteGame(id.toString());
+        assertFalse(service.savedGames().stream().anyMatch(save -> save.id().equals(id.toString())));
+    }
+
+    @Test
+    void manualSaveRejectsStaleRevisionAndOverwritesSameGame() {
+        jdbc.update("UPDATE attempts SET game_id=? WHERE attempt_id=?", id.toString(), id.toString());
+        long revision = current().revision();
+        send("SET_VALUE", 0, 1);
+        assertThrows(ApiException.class, () -> service.saveGame(id,
+                new SavedGameController.SaveRequest(EDITOR, revision, "ABC")));
+        service.saveGame(id, new SavedGameController.SaveRequest(EDITOR, current().revision(), "ABC"));
+        send("UNDO", null, null);
+        service.saveGame(id, new SavedGameController.SaveRequest(EDITOR, current().revision(), "DEF"));
+        assertEquals(1, service.savedGames().stream().filter(save -> save.id().equals(id.toString())).count());
+        var loaded = service.loadGame(id.toString(), new SavedGameController.LoadRequest(UUID.randomUUID().toString(), EDITOR));
+        assertArrayEquals(new int[]{0, 0, 3}, loaded.values());
+        assertEquals("DEF", loaded.playerTag());
+    }
+
+    @Test
+    void loadingCurrentPreservesLatestProgressAndDeletingItDoesNotDeleteManualSave() {
+        jdbc.update("UPDATE attempts SET game_id=?, player_tag='ABC' WHERE attempt_id=?", id.toString(), id.toString());
+        jdbc.update("UPDATE current_game SET attempt_id=? WHERE singleton_id=1", id.toString());
+        service.saveGame(id, new SavedGameController.SaveRequest(EDITOR, current().revision(), "ABC"));
+        send("SET_VALUE", 0, 1);
+        service.saveWheelNotes(id, new SavedGameController.WheelNotesRequest(EDITOR, new int[]{0, 2, 0}));
+        AttemptSnapshot loaded = service.loadGame("current",
+                new SavedGameController.LoadRequest(UUID.randomUUID().toString(), EDITOR));
+        assertArrayEquals(new int[]{1, 0, 3}, loaded.values());
+        assertArrayEquals(new int[]{0, 2, 0}, loaded.wheelNotes());
+        service.deleteGame("current");
+        assertFalse(service.savedGames().stream().anyMatch(AttemptService.SavedGame::current));
+        assertTrue(service.savedGames().stream().anyMatch(save -> save.id().equals(id.toString())));
+    }
+
+    @Test
     void crashLossIsOnlyUnacknowledgedActiveTimeAndStartupInvalidatesLeases() {
         send("SET_VALUE", 0, 1);
         clock.advance(5_000);

@@ -9,8 +9,13 @@ public record CreateAttemptRequest(
         @NotBlank @Size(max = 128) String requestId,
         UUID generationJobId,
         @NotBlank @Size(min = 16, max = 128) String editorSessionId,
-        UUID restartAttemptId) {
+        UUID restartAttemptId,
+        @jakarta.validation.constraints.Pattern(regexp = "[A-Za-z]{0,3}") String playerTag) {
     public CreateAttemptRequest(String requestId, UUID generationJobId, String editorSessionId) {
-        this(requestId, generationJobId, editorSessionId, null);
+        this(requestId, generationJobId, editorSessionId, null, null);
+    }
+
+    public CreateAttemptRequest(String requestId, UUID generationJobId, String editorSessionId, UUID restartAttemptId) {
+        this(requestId, generationJobId, editorSessionId, restartAttemptId, null);
     }
 }

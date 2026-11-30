@@ -45,7 +45,13 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="shell" :class="{ 'play-shell': route.path === '/play' }">
+  <div
+    class="shell"
+    :class="{
+      'play-shell': route.path === '/play',
+      'setup-shell': route.path === '/setup',
+    }"
+  >
     <a class="skip-link" href="#content">{{ t("skip") }}</a>
     <header class="topbar">
       <RouterLink
