@@ -191,10 +191,15 @@ public final class AttemptService {
 
             switch (command.type()) {
                 case SET_VALUE, CYCLE_VALUE, TOGGLE_NOTE, UNDO, REDO, CHECKPOINT,
-                        RESTORE_CHECKPOINT, CHECK, CHECK_SOLUTION, SHOW_CONFLICTS, CANDIDATES, EXPLAIN, REVEAL -> {
+                        RESTORE_CHECKPOINT, CHECK, CHECK_SOLUTION, HINT, SHOW_CONFLICTS, CANDIDATES, EXPLAIN, REVEAL -> {
                     requireMutable(currentStatus);
                     int[] previousValues = values.clone();
-                    progress.edit(puzzle.definition(), puzzle.solution(), values, command);
+                    progress.edit(puzzle.definition(), puzzle.solution(), values,
+                            attempt.get("WHEEL_NOTES") == null ? null : intArray(text(attempt.get("WHEEL_NOTES"))), command);
+                    if (progress.assisted) {
+                        jdbc.update("MERGE INTO assisted_games(game_id) KEY(game_id) VALUES(?)",
+                                gameId(attempt));
+                    }
                     if (!java.util.Arrays.equals(previousValues, values) && !progress.started) {
                         progress.startTimer(clock);
                     }
@@ -302,7 +307,7 @@ public final class AttemptService {
     }
 
     public record SavedGame(String id, boolean current, String attemptId, String playerTag, String savedAt,
-                            int columns, int rows, String difficulty) { }
+                            int columns, int rows, String difficulty, boolean assisted) { }
 
     public AttemptSnapshot saveWheelNotes(UUID id, SavedGameController.WheelNotesRequest request) {
         return transactions.execute(status -> {
@@ -313,10 +318,11 @@ public final class AttemptService {
                     || !timestamp(row.get("EDITOR_LEASE_EXPIRES_AT")).isAfter(clock.now()))
                 throw ApiException.conflict("The editor lease expired or belongs to another tab");
             PuzzleDefinition puzzle = loadPuzzle((String) row.get("PUZZLE_ID")).definition();
+            GameProgress progress = progress(row, puzzle.cellCount());
             if (request.notes().length != puzzle.cellCount()) throw ApiException.badRequest("Invalid scratch notes");
             for (int i = 0; i < request.notes().length; i++) {
                 if (request.notes()[i] < 0 || request.notes()[i] > puzzle.regionSizeAt(i)
-                        || (puzzle.givenAt(i) != 0 && request.notes()[i] != 0))
+                        || ((puzzle.givenAt(i) != 0 || progress.hintValues[i] != 0) && request.notes()[i] != 0))
                     throw ApiException.badRequest("Invalid scratch notes");
             }
             jdbc.update("UPDATE attempts SET wheel_notes=?, updated_at=CURRENT_TIMESTAMP WHERE attempt_id=?",
@@ -328,11 +334,13 @@ public final class AttemptService {
     public List<SavedGame> savedGames() {
         return jdbc.query("""
                 SELECT 'current' AS save_id, TRUE AS is_current, a.attempt_id, a.player_tag, a.updated_at AS saved_at,
-                       p.columns_count, p.rows_count, p.generation_json
+                       p.columns_count, p.rows_count, p.generation_json,
+                       EXISTS(SELECT 1 FROM assisted_games g WHERE g.game_id=COALESCE(a.game_id,a.attempt_id)) AS assisted
                 FROM current_game c JOIN attempts a ON a.attempt_id=c.attempt_id
                 JOIN puzzles p ON p.puzzle_id=a.puzzle_id WHERE a.status <> 'COMPLETED'
                 UNION ALL
-                SELECT s.game_id, FALSE, NULL, s.player_tag, s.saved_at, p.columns_count, p.rows_count, p.generation_json
+                SELECT s.game_id, FALSE, NULL, s.player_tag, s.saved_at, p.columns_count, p.rows_count, p.generation_json,
+                       EXISTS(SELECT 1 FROM assisted_games g WHERE g.game_id=s.game_id)
                 FROM saved_games s JOIN puzzles p ON p.puzzle_id=s.puzzle_id
                 ORDER BY saved_at DESC
                 """, (rs, row) -> {
@@ -340,7 +348,8 @@ public final class AttemptService {
             return new SavedGame(rs.getString("save_id"), rs.getBoolean("is_current"), rs.getString("attempt_id"),
                     rs.getString("player_tag"), rs.getObject("saved_at", java.time.OffsetDateTime.class).toInstant().toString(),
                     rs.getInt("columns_count"), rs.getInt("rows_count"),
-                    settings == null ? null : fromJson(settings, HistoryEntry.PuzzleSettings.class).difficulty());
+                    settings == null ? null : fromJson(settings, HistoryEntry.PuzzleSettings.class).difficulty(),
+                    rs.getBoolean("assisted"));
         });
     }
 
@@ -420,7 +429,8 @@ public final class AttemptService {
 
     public ResultSnapshot result(UUID attemptId) {
         Map<String, Object> row = queryOptional(
-                "SELECT * FROM results WHERE attempt_id = ?", attemptId.toString());
+                "SELECT r.*, a.game_id FROM results r JOIN attempts a ON a.attempt_id=r.attempt_id WHERE r.attempt_id = ?",
+                attemptId.toString());
         if (row == null) {
             throw ApiException.notFound("No completed result exists for this attempt");
         }
@@ -432,7 +442,7 @@ public final class AttemptService {
                 timestamp(row.get("COMPLETED_AT")).toString(),
                 (String) row.get("PLAYER_TAG"),
                 row.get("PROGRESS_JSON") == null ? null
-                        : snapshot(fromJson(text(row.get("PROGRESS_JSON")), GameProgress.class), true));
+                        : snapshot(progress(row, intArray(text(row.get("VALUES_SNAPSHOT"))).length), true));
     }
 
     public AttemptSnapshot receipt(UUID attemptId, String commandId, String editorSessionId) {
@@ -480,7 +490,7 @@ public final class AttemptService {
             return jdbc.queryForMap(
                     """
                     SELECT attempt_id, puzzle_id, values_snapshot, status, revision, editor_session_id,
-                           editor_lease_expires_at, move_count, progress_json, player_tag, wheel_notes
+                           editor_lease_expires_at, move_count, progress_json, player_tag, wheel_notes, game_id
                     FROM attempts WHERE attempt_id = ? FOR UPDATE
                     """,
                     attemptId.toString());
@@ -493,7 +503,7 @@ public final class AttemptService {
         Map<String, Object> attempt = queryOptional(
                 """
                 SELECT attempt_id, puzzle_id, values_snapshot, status, revision, editor_session_id,
-                       editor_lease_expires_at, move_count, progress_json, player_tag, wheel_notes
+                       editor_lease_expires_at, move_count, progress_json, player_tag, wheel_notes, game_id
                 FROM attempts WHERE attempt_id = ?
                 """,
                 attemptId.toString());
@@ -563,12 +573,17 @@ public final class AttemptService {
             current.valueEntryCount = ((Number) row.get("MOVE_COUNT")).intValue();
             current.started = !"READY".equals(row.get("STATUS"));
         }
-        current.ensureClickStats(cells);
+        current.ensureCellArrays(cells);
+        current.assisted |= !jdbc.queryForList("SELECT game_id FROM assisted_games WHERE game_id=?", gameId(row)).isEmpty();
         return current;
     }
 
+    private String gameId(Map<String, Object> row) {
+        return (String) (row.get("GAME_ID") == null ? row.get("ATTEMPT_ID") : row.get("GAME_ID"));
+    }
+
     private AttemptSnapshot.ProgressSnapshot snapshot(GameProgress progress, boolean completed) {
-        progress.ensureClickStats(progress.notes.length);
+        progress.ensureCellArrays(progress.notes.length);
         return new AttemptSnapshot.ProgressSnapshot(
                 progress.notes, progress.elapsedMillis, progress.started, progress.replay,
                 progress.valueEntryCount, completed ? progress.wrongEntryCount : null, progress.candidateRequests,
@@ -576,7 +591,9 @@ public final class AttemptService {
                 progress.legacyAccuracy(), progress.directValueEntryUsed, progress.reveals,
                 progress.continuousConflictsUsed, progress.showConflicts,
                 !progress.undo.isEmpty(), !progress.redo.isEmpty(), progress.checkpoint != null,
-                progress.conflicts, progress.candidates, progress.helpMessage, progress.timingSequence);
+                progress.conflicts, progress.candidates, progress.helpMessage, progress.timingSequence,
+                progress.assisted, java.util.stream.IntStream.range(0, progress.hintValues.length)
+                        .filter(cell -> progress.hintValues[cell] != 0).toArray(), progress.obviousCell);
     }
 
     private void suspendStaleTimer(UUID id, Map<String, Object> row) {

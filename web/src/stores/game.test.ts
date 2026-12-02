@@ -64,6 +64,29 @@ async function connectedStore() {
 }
 
 describe("Java-authoritative snapshot store", () => {
+  it("requests hints without a selection and treats returned hints as fixed cells", async () => {
+    const game = await connectedStore();
+    game.selectedCell = undefined;
+    fetchMock.mockResolvedValueOnce(
+      Response.json({
+        ...fixture,
+        values: [1, 2],
+        progress: { ...initialProgress, assisted: true, hintedCells: [0] },
+      }),
+    );
+    await game.command("HINT");
+    expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body))).toMatchObject({
+      type: "HINT",
+    });
+    expect(game.attempt?.progress.assisted).toBe(true);
+    game.selectedCell = 0;
+    await game.enterValue(2);
+    await game.command("TOGGLE_NOTE", 1);
+    game.stepWheelNote(0, 1);
+    expect(game.wheelNotes).toEqual({});
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it("clears scratch notes for the current puzzle and persists them", async () => {
     const key = `tiwanaku.wheelNotes.${fixture.attemptId}`;
     const otherKey = "tiwanaku.wheelNotes.other-puzzle";

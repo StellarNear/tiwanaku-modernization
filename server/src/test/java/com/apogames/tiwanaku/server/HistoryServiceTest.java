@@ -66,6 +66,25 @@ class HistoryServiceTest {
         assertThrows(ApiException.class, () -> history.preview("<properties>", "legacy"));
     }
 
+    @Test void assistanceSeparatesLeaderboardsAndRoundTripsWhileOldArchivesRemainPure() {
+        for (boolean assisted : new boolean[]{false, true}) {
+            jdbc.update("""
+                    INSERT INTO history_entries(record_id,map_size,elapsed_millis,scoring_version,assisted)
+                    VALUES (?,'3x3',1000,'unrecorded-v0',?)
+                    """, UUID.randomUUID().toString(), assisted);
+        }
+        assertEquals(1, history.history("", "", "", "unassisted", "date-desc").summary().count());
+        assertEquals(1, history.history("", "", "", "assisted", "date-desc").summary().count());
+        var archive = history.exportArchive();
+        String source = json.write(archive);
+        jdbc.update("DELETE FROM history_entries");
+        history.importSource(source, "logical", history.preview(source, "logical").fingerprint(), false);
+        assertEquals(1, history.history("", "", "", "assisted", "date-desc").summary().count());
+        String oldPayload = archive.payload().replace(",\"assisted\":true", "").replace(",\"assisted\":false", "");
+        String oldSource = json.write(new HistoryService.Archive(1, StoreJson.checksum(oldPayload), oldPayload));
+        assertTrue(history.preview(oldSource, "logical").entries().stream().noneMatch(HistoryEntry::assisted));
+    }
+
     @Test void difficultyFiltersComposeWithOtherFiltersAndKeepUnknownMetadataSeparate() {
         String raw = "TITAN|1000|80";
         history.importSource(raw, "legacy", history.preview(raw, "legacy").fingerprint(), false);
@@ -166,7 +185,7 @@ class HistoryServiceTest {
                     "exact-cover-v1", "organic-minimal-v2", "SQUARE");
             var entry = new HistoryEntry(UUID.randomUUID().toString(), null, "5x5", null, 1000L,
                     "ABC", "direct-entry-v1", 10, null, null, null,
-                    new HistoryEntry.Assistance(0, 0, 0, 0, false, false), puzzle);
+                    new HistoryEntry.Assistance(0, 0, 0, 0, false, false), puzzle, false);
             String payload = json.write(new HistoryService.Payload(settings, java.util.List.of(entry)));
             String archive = json.write(new HistoryService.Archive(1, StoreJson.checksum(payload), payload));
             var preview = history.preview(archive, "logical");
@@ -180,14 +199,14 @@ class HistoryServiceTest {
 
     @Test void rejectsInconsistentScoringAndChangedRestorePolicyWithoutPartialWrites() {
         var invalid = new HistoryEntry(UUID.randomUUID().toString(), null, "SMALL", null, 1000L,
-                null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, false);
         String payload = json.write(new HistoryService.Payload(history.settings().settings(), java.util.List.of(invalid)));
         String archive = json.write(new HistoryService.Archive(1, StoreJson.checksum(payload), payload));
         assertThrows(ApiException.class, () -> history.preview(archive, "logical"));
         assertEquals(0, history.history("", "", "", "", "date-desc").summary().count());
         var missingAssistance = new HistoryEntry(UUID.randomUUID().toString(), null, "3x3", null, 1000L,
                 "", "direct-entry-v1", 1, null, null, null,
-                new HistoryEntry.Assistance(0, null, 0, 0, false, false), null);
+                new HistoryEntry.Assistance(0, null, 0, 0, false, false), null, false);
         String incomplete = json.write(new HistoryService.Payload(history.settings().settings(), java.util.List.of(missingAssistance)));
         assertThrows(ApiException.class, () -> history.preview(
                 json.write(new HistoryService.Archive(1, StoreJson.checksum(incomplete), incomplete)), "logical"));

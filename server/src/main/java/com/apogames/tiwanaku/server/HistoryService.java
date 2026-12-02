@@ -82,13 +82,12 @@ public final class HistoryService {
     }
 
     private boolean matchesAssistance(HistoryEntry entry, String filter) {
+        if (filter.equals("assisted")) return entry.assisted();
+        if (filter.equals("unassisted")) return !entry.assisted();
         var help = entry.assistance();
         if (filter.equals("unknown")) return help == null;
         if (help == null) return false;
-        boolean used = help.candidates() > 0 || help.explanations() > 0 || help.reveals() > 0 || help.continuousConflicts();
         return switch (filter) {
-            case "assisted" -> used;
-            case "unassisted" -> !used;
             case "replay" -> help.replay();
             default -> false;
         };
@@ -101,7 +100,12 @@ public final class HistoryService {
     }
 
     private List<HistoryEntry> all() {
-        List<HistoryEntry> entries = jdbc.query("SELECT * FROM history_entries WHERE deleted=FALSE ORDER BY record_id FETCH FIRST 10001 ROWS ONLY",
+        List<HistoryEntry> entries = jdbc.query("""
+                SELECT h.*, (h.assisted OR g.game_id IS NOT NULL) AS game_assisted
+                FROM history_entries h LEFT JOIN attempts a ON a.attempt_id=h.attempt_id
+                LEFT JOIN assisted_games g ON g.game_id=COALESCE(a.game_id,a.attempt_id)
+                WHERE h.deleted=FALSE ORDER BY h.record_id FETCH FIRST 10001 ROWS ONLY
+                """,
                 (rs, row) -> {
                     GameProgress progress = rs.getString("progress_json") == null ? null : json.read(rs.getString("progress_json"), GameProgress.class);
                     return new HistoryEntry(rs.getString("record_id"),
@@ -113,7 +117,8 @@ public final class HistoryService {
                             rs.getObject("total_miss_clicks", Long.class),
                             progress == null ? null : new HistoryEntry.Assistance(progress.wrongEntryCount, progress.candidateRequests,
                                     progress.explanationRequests, progress.reveals, progress.continuousConflictsUsed, progress.replay),
-                            rs.getString("puzzle_settings_json") == null ? null : json.read(rs.getString("puzzle_settings_json"), HistoryEntry.PuzzleSettings.class));
+                            rs.getString("puzzle_settings_json") == null ? null : json.read(rs.getString("puzzle_settings_json"), HistoryEntry.PuzzleSettings.class),
+                            rs.getBoolean("game_assisted"));
                 });
         if (entries.size() > 10_000) throw ApiException.conflict("History exceeds the 10000-record management/export limit; preserve a physical backup.");
         return entries;
@@ -184,12 +189,12 @@ public final class HistoryService {
                 }
                 jdbc.update("""
                         INSERT INTO history_entries(record_id,source_attempt_id,map_size,completed_millis,elapsed_millis,player_tag,
-                        scoring_version,value_entries,legacy_accuracy,total_clicks,total_miss_clicks,progress_json,puzzle_settings_json)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        scoring_version,value_entries,legacy_accuracy,total_clicks,total_miss_clicks,progress_json,puzzle_settings_json,assisted)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                         """, entry.recordId(), entry.attemptId(), entry.mapSize(), entry.completedMillis(), entry.elapsedMillis(), entry.playerTag(),
                         entry.scoringVersion(), entry.valueEntries(), entry.legacyAccuracy(), entry.totalClicks(), entry.totalMissClicks(),
                         progress == null ? null : json.write(progress),
-                        entry.puzzleSettings() == null ? null : json.write(entry.puzzleSettings()));
+                        entry.puzzleSettings() == null ? null : json.write(entry.puzzleSettings()), entry.assisted());
                 imported++;
             }
             if (restoreSettings) {

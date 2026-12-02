@@ -30,6 +30,7 @@ public record AttemptCommand(
         RESTORE_CHECKPOINT,
         CHECK,
         CHECK_SOLUTION,
+        HINT,
         SHOW_CONFLICTS,
         CANDIDATES,
         EXPLAIN,

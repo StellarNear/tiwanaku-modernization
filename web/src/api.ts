@@ -62,6 +62,9 @@ export const progressSchema = z.strictObject({
   elapsedMillis: integer,
   started: z.boolean(),
   replay: z.boolean(),
+  assisted: z.boolean().default(false),
+  hintedCells: z.array(integer.max(239)).max(240).default([]),
+  obviousCell: integer.max(239).nullable().default(null),
   valueEntryCount: integer,
   wrongEntryCount: integer.nullable(),
   candidateRequests: integer,
@@ -149,6 +152,15 @@ export const attemptSchema = z
           (mask !== 0 && attempt.values[index] !== 0),
       ) ||
       attempt.progress.conflicts.some((index) => index >= cells) ||
+      (attempt.progress.obviousCell !== null &&
+        (attempt.progress.obviousCell >= cells ||
+          attempt.values[attempt.progress.obviousCell] !== 0)) ||
+      attempt.progress.hintedCells.some(
+        (index) =>
+          index >= cells ||
+          attempt.givens[index] !== 0 ||
+          attempt.values[index] === 0,
+      ) ||
       attempt.wheelNotes?.some(
         (note, index) =>
           note > (sizes.get(attempt.regionIds[index]) ?? 0) ||
@@ -206,6 +218,7 @@ export const commandSchema = z.discriminatedUnion("type", [
       "RESTORE_CHECKPOINT",
       "CHECK",
       "CHECK_SOLUTION",
+      "HINT",
       "SHOW_CONFLICTS",
       "CANDIDATES",
       "EXPLAIN",
@@ -254,6 +267,7 @@ export const savedGameSchema = z.strictObject({
   columns: integer,
   rows: integer,
   difficulty: difficultySchema.nullable(),
+  assisted: z.boolean().default(false),
 });
 export const savedGamesSchema = z.array(savedGameSchema);
 export const saveLoadSchema = z.strictObject({

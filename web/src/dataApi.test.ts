@@ -19,7 +19,13 @@ describe("durable data contracts", () => {
       assistance: null,
       puzzleSettings: null,
     };
-    expect(historyEntrySchema.parse(legacy)).toEqual(legacy);
+    expect(historyEntrySchema.parse(legacy)).toEqual({
+      ...legacy,
+      assisted: false,
+    });
+    expect(
+      historyEntrySchema.parse({ ...legacy, assisted: true }).assisted,
+    ).toBe(true);
     expect(
       historyEntrySchema.safeParse({ ...legacy, elapsedMillis: -1 }).success,
     ).toBe(false);

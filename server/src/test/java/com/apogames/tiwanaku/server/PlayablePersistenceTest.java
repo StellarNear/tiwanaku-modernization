@@ -52,6 +52,7 @@ class PlayablePersistenceTest {
         var reopened = service(reopenedSource, new GameplayClock());
         reopened.invalidatePreviousProcessLeases();
         AttemptSnapshot restored = reopened.get(id, editor);
+        assertFalse(restored.progress().assisted());
         assertEquals("SUSPENDED", restored.status());
         assertEquals(5_000, restored.progress().elapsedMillis());
         assertArrayEquals(new int[]{1, 0, 3}, restored.values());
@@ -60,6 +61,7 @@ class PlayablePersistenceTest {
         assertTrue(restored.progress().canUndo());
         send(reopened, id, editor, "RESUME", null, null);
         send(reopened, id, editor, "UNDO", null, null);
+        assertTrue(reopened.get(id, editor).progress().assisted());
         assertArrayEquals(new int[]{0, 0, 3}, reopened.get(id, editor).values());
         send(reopened, id, editor, "RESTORE_CHECKPOINT", null, null);
         AttemptCommand finalMove = new AttemptCommand("persisted-final-move", reopened.get(id, editor).revision(),
@@ -72,6 +74,8 @@ class PlayablePersistenceTest {
         assertEquals(id.toString(), completed.result(id).resultId());
         assertEquals(5_000, completed.result(id).progress().elapsedMillis());
         assertEquals(2, completed.result(id).moveCount());
+        assertTrue(completed.get(id, editor).progress().assisted());
+        assertTrue(completed.result(id).progress().assisted());
     }
 
     private AttemptService service(DriverManagerDataSource source, GameplayClock clock) {

@@ -61,6 +61,11 @@
 .page-panel.history-panel {
   max-width: 1100px;
 }
+.leaderboard-tabs button[aria-pressed="true"] {
+  color: var(--page-background);
+  background: var(--accent-color);
+  font-weight: 700;
+}
 .history-filters {
   flex-wrap: nowrap;
   padding: 12px 16px;
@@ -760,6 +765,16 @@ select {
 .cell-conflict-outline {
   filter: drop-shadow(0 0 2px #3b0808) drop-shadow(0 0 4px #ff6a2399);
 }
+.cell-obvious-outline,
+.poly-obvious-outline {
+  fill: none;
+  stroke: #1fdc4a;
+  stroke-width: 6px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+  filter: drop-shadow(0 0 2px #063d14) drop-shadow(0 0 5px #1fdc4aaa);
+}
 .poly-conflict-halo {
   fill: none;
   stroke: #3b0808;
@@ -796,6 +811,15 @@ select {
   border: max(2px, calc(var(--cell-size) * 0.09)) solid #d3201f;
   box-shadow:
     0 0 0 1.5px #3a0d0d,
+    0 2px 5px #25342845,
+    inset 0 1px 0 #ffffff9e;
+}
+.cell.hinted .cell-value,
+.poly-label.hinted .cell-value {
+  font-weight: 800;
+  border: max(3px, calc(var(--cell-size) * 0.075)) solid #0047ff;
+  box-shadow:
+    0 0 0 1.5px #001c66,
     0 2px 5px #25342845,
     inset 0 1px 0 #ffffff9e;
 }
@@ -881,6 +905,9 @@ select {
   align-items: center;
   gap: 8px;
 }
+.viewport-controls button {
+  font-size: 0.92rem;
+}
 .board-hud {
   margin-left: auto;
 }
@@ -900,14 +927,14 @@ select {
   background: #0000002e;
 }
 .hud dt {
-  font-size: 0.66rem;
+  font-size: 0.61rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   opacity: 0.72;
 }
 .hud dd {
   margin: 0;
-  font-size: 0.94rem;
+  font-size: 0.865rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1024,8 +1051,8 @@ select {
 }
 .map-fullscreen .viewport-controls button {
   min-height: 34px;
-  padding: 5px 8px;
-  font-size: 0.75rem;
+  padding: 5px;
+  font-size: 0.71rem;
   white-space: nowrap;
 }
 .map-fullscreen .hud {
@@ -1033,13 +1060,13 @@ select {
 }
 .map-fullscreen .hud > div {
   min-width: 40px;
-  padding: 3px 6px;
+  padding: 3px 4px;
 }
 .map-fullscreen .hud dt {
-  font-size: 0.61rem;
+  font-size: 0.58rem;
 }
 .map-fullscreen .hud dd {
-  font-size: 0.86rem;
+  font-size: 0.82rem;
 }
 .map-fullscreen .viewport-guidance,
 .map-fullscreen .atlas-legend,
@@ -1314,6 +1341,12 @@ select {
 .win-board {
   margin: 0;
   opacity: 0.8;
+}
+.win-busted {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px dashed currentColor;
+  border-radius: 10px;
 }
 .win-stats {
   display: grid;

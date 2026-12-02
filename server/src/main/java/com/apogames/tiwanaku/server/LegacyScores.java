@@ -38,7 +38,7 @@ final class LegacyScores {
                 if (misses != null && misses > clicks) throw new IllegalArgumentException("Misses exceed total clicks");
                 String id = UUID.nameUUIDFromBytes((fingerprint + ":" + i).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
                 entries.add(new HistoryEntry(id, null, fields[0], date, elapsed, tag,
-                        "legacy-clicks-v1", null, accuracy, clicks, misses, null, null));
+                        "legacy-clicks-v1", null, accuracy, clicks, misses, null, null, false));
             } catch (IllegalArgumentException exception) {
                 rejected.add("Record " + (i + 1) + ": " + exception.getMessage());
             }

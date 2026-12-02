@@ -21,6 +21,7 @@ class PlayableAttemptTest {
     @Autowired AttemptService service;
     @Autowired JdbcTemplate jdbc;
     @Autowired FakeClock clock;
+    @Autowired HistoryService history;
     private UUID id;
     private static final String EDITOR = "playable-test-editor";
 
@@ -64,6 +65,93 @@ class PlayableAttemptTest {
     private AttemptSnapshot timed(String type, long sequence, long elapsed) {
         return service.command(id, new AttemptCommand(UUID.randomUUID().toString(), current().revision(),
                 EDITOR, AttemptCommand.CommandType.valueOf(type), null, null, sequence, elapsed));
+    }
+
+    @Test
+    void hintSkipsFilledAndNotedCellsAndRemainsFixedThroughUndoRedoAndCheckpointRestore() {
+        jdbc.update("""
+                UPDATE puzzles SET columns_count=6, region_ids='[0,0,0,0,0,0]',
+                givens='[0,0,0,0,0,6]', solution='[1,2,3,4,5,6]'
+                WHERE puzzle_id=(SELECT puzzle_id FROM attempts WHERE attempt_id=?)
+                """, id.toString());
+        jdbc.update("UPDATE attempts SET values_snapshot='[0,0,0,0,0,6]' WHERE attempt_id=?", id.toString());
+        send("SET_VALUE", 0, 2);
+        send("TOGGLE_NOTE", 1, 1);
+        service.saveWheelNotes(id, new SavedGameController.WheelNotesRequest(EDITOR, new int[]{0, 0, 1, 0, 1, 0}));
+        send("CHECKPOINT", null, null);
+        AttemptCommand hint = new AttemptCommand("one-hint", current().revision(), EDITOR,
+                AttemptCommand.CommandType.HINT, null, null);
+        AttemptSnapshot revealed = service.command(id, hint);
+        assertArrayEquals(new int[]{2, 0, 0, 4, 0, 6}, revealed.values());
+        assertArrayEquals(new int[]{3}, revealed.progress().hintedCells());
+        assertTrue(revealed.progress().assisted());
+        assertEquals(1, service.command(id, hint).progress().reveals());
+        assertThrows(ApiException.class, () -> send("SET_VALUE", 3, 0));
+        assertThrows(ApiException.class, () -> send("TOGGLE_NOTE", 3, 1));
+        assertThrows(ApiException.class, () -> service.saveWheelNotes(id,
+                new SavedGameController.WheelNotesRequest(EDITOR, new int[]{0, 0, 1, 1, 1, 0})));
+        assertEquals(4, send("UNDO", null, null).values()[3]);
+        assertEquals(4, send("REDO", null, null).values()[3]);
+        assertEquals(4, send("RESTORE_CHECKPOINT", null, null).values()[3]);
+        assertEquals(4, current().values()[3]);
+        assertEquals(0, current().givens()[3]);
+        assertEquals(1, current().progress().reveals());
+        service.saveGame(id, new SavedGameController.SaveRequest(EDITOR, current().revision(), "ABC"));
+        AttemptSnapshot loaded = service.loadGame(id.toString(),
+                new SavedGameController.LoadRequest(UUID.randomUUID().toString(), EDITOR));
+        assertTrue(loaded.progress().assisted());
+        assertArrayEquals(new int[]{3}, loaded.progress().hintedCells());
+        assertEquals(4, loaded.values()[3]);
+    }
+
+    @Test
+    void hintRejectsBoardsWithoutCompletelyEmptyCellsWithoutMarkingThemAssisted() {
+        send("TOGGLE_NOTE", 0, 1);
+        send("TOGGLE_NOTE", 1, 2);
+        assertThrows(ApiException.class, () -> send("HINT", null, null));
+        assertFalse(current().progress().assisted());
+        assertEquals(0, current().progress().reveals());
+        assertFalse(current().progress().started());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"UNDO", "CHECK_SOLUTION", "HINT"})
+    void assistanceIsPermanentForEarlierSavesLoadedCopiesResultsAndLeaderboard(String action) {
+        assertFalse(current().progress().assisted());
+        jdbc.update("UPDATE attempts SET game_id=? WHERE attempt_id=?", id.toString(), id.toString());
+        service.saveGame(id, new SavedGameController.SaveRequest(EDITOR, current().revision(), "ABC"));
+        if (action.equals("UNDO")) send("SET_VALUE", 0, 2);
+        assertTrue(send(action, null, null).progress().assisted());
+        assertTrue(service.savedGames().stream().filter(save -> save.id().equals(id.toString())).findFirst().orElseThrow().assisted());
+        AttemptSnapshot loaded = service.loadGame(id.toString(),
+                new SavedGameController.LoadRequest(UUID.randomUUID().toString(), EDITOR));
+        assertTrue(loaded.progress().assisted());
+        assertArrayEquals(new int[]{0, 0, 3}, loaded.values());
+        UUID copy = UUID.fromString(loaded.attemptId());
+        service.command(copy, new AttemptCommand("resume-assisted", loaded.revision(), EDITOR,
+                AttemptCommand.CommandType.RESUME, null, null));
+        service.command(copy, new AttemptCommand("first-assisted", service.get(copy, EDITOR).revision(), EDITOR,
+                AttemptCommand.CommandType.SET_VALUE, 0, 1));
+        AttemptSnapshot completed = service.command(copy, new AttemptCommand("finish-assisted",
+                service.get(copy, EDITOR).revision(), EDITOR, AttemptCommand.CommandType.SET_VALUE, 1, 2));
+        assertTrue(completed.progress().assisted());
+        assertTrue(service.result(copy).progress().assisted());
+        assertTrue(history.history("", "", "", "assisted", "date-desc").entries().stream()
+                .anyMatch(entry -> entry.recordId().equals(copy.toString()) && entry.assisted()));
+        assertFalse(history.history("", "", "", "unassisted", "date-desc").entries().stream()
+                .anyMatch(entry -> entry.recordId().equals(copy.toString())));
+        service.deleteGame(id.toString());
+        assertTrue(service.get(id, EDITOR).progress().assisted());
+    }
+
+    @Test
+    void hintCanCompleteThePuzzleAndPersistItsAssistedResult() {
+        send("SET_VALUE", 0, 1);
+        AttemptSnapshot completed = send("HINT", null, null);
+        assertEquals("COMPLETED", completed.status());
+        assertArrayEquals(new int[]{1, 2, 3}, completed.values());
+        assertArrayEquals(new int[]{1}, service.result(id).progress().hintedCells());
+        assertTrue(service.result(id).progress().assisted());
     }
 
     @Test
@@ -483,10 +571,37 @@ class PlayableAttemptTest {
         assertArrayEquals(new int[]{1, 2}, help.progress().candidates());
         assertEquals(4, help.progress().notes()[0]);
         assertEquals(1, help.progress().candidateRequests());
-        assertTrue(send("EXPLAIN", null, null).progress().helpMessage().contains("No single"));
+        assertTrue(send("EXPLAIN", null, null).progress().helpMessage().contains("No obvious cell"));
         AttemptSnapshot revealed = send("REVEAL", 0, null);
         assertEquals(1, revealed.values()[0]);
         assertEquals(1, revealed.progress().reveals());
-        assertTrue(send("EXPLAIN", null, null).progress().helpMessage().contains("Cell 2"));
+        AttemptSnapshot obvious = send("EXPLAIN", null, null);
+        assertEquals(1, obvious.progress().obviousCell());
+        assertTrue(obvious.progress().helpMessage().contains("must be 2"));
+        assertTrue(obvious.progress().assisted());
+        AttemptSnapshot next = send("CYCLE_VALUE", 1, 1);
+        assertNull(next.progress().obviousCell());
+        assertEquals("", next.progress().helpMessage());
+    }
+
+    @Test
+    void obviousShowsIncorrectEntriesLikeVerifyInsteadOfDeducingFromThem() {
+        send("SET_VALUE", 0, 2);
+        AttemptSnapshot obvious = send("EXPLAIN", null, null);
+        assertArrayEquals(new int[]{0}, obvious.progress().conflicts());
+        assertNull(obvious.progress().obviousCell());
+        assertTrue(obvious.progress().helpMessage().contains("incorrect"));
+        assertTrue(obvious.progress().assisted());
+    }
+
+    @Test
+    void obviousFindsRegionHiddenSinglesWithAnExplanation() {
+        var puzzle = new com.apogames.tiwanaku.engine.PuzzleDefinition(3, 2,
+                new int[]{0, 0, 0, 1, 1, 2}, new int[]{0, 0, 0, 1, 0, 0});
+        var found = GameProgress.obviousCells(puzzle, new int[]{0, 0, 0, 1, 0, 0});
+        var hidden = found.stream().filter(item -> item.cell() == 2).findFirst().orElseThrow();
+        assertTrue(hidden.explanation().contains("must be 1"));
+        assertTrue(hidden.explanation().contains("still needs a 1"));
+        assertTrue(found.stream().noneMatch(item -> item.cell() == 0 || item.cell() == 1));
     }
 }

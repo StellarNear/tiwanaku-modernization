@@ -105,10 +105,10 @@ test("lightweight accessibility checks cover routes, active/paused grid and nati
   await page.keyboard.press("1");
   await expect(page.locator(".board-meta")).toContainText("PLAYING");
   await check("playing-grid");
-  await page.getByRole("button", { name: "Pause game", exact: true }).click();
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
   await expect(page.locator(".board-meta")).toContainText("SUSPENDED");
   await check("paused-grid");
-  await page.getByRole("button", { name: "Resume game", exact: true }).click();
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
   await expect(page.locator(".board-meta")).toContainText("PLAYING");
   expect(external).toEqual([]);
   expect(policyErrors).toEqual([]);
@@ -198,9 +198,7 @@ test("an open tab freezes with Java stopped and reconnects to the same saved gam
         exact: false,
       }),
     ).toHaveCount(0);
-    await page
-      .getByRole("button", { name: "Resume game", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Resume", exact: true }).click();
     await expect(page.locator(".board-meta")).toContainText("PLAYING");
     expect((await snapshot(page)).values).toEqual(saved.values);
     await testInfo.attach("restart-evidence", {

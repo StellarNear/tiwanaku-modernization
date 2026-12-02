@@ -9,6 +9,7 @@ import PlayerPicker from "../components/PlayerPicker.vue";
 import { biomes } from "../terrain";
 import { contactRuleDescription, shapeLabels } from "../shapes";
 import { assignPlayer, loadPlayers } from "../dataApi";
+import type { CommandType } from "../api";
 const game = useGameStore();
 const data = useDataStore();
 const router = useRouter();
@@ -38,6 +39,15 @@ const currentTime = computed(() =>
 let wallClockTimer: number | undefined;
 const clueCount = computed(
   () => game.attempt?.givens.filter((value) => value !== 0).length ?? 0,
+);
+const canHint = computed(() =>
+  game.attempt?.values.some(
+    (value, cell) =>
+      value === 0 &&
+      game.attempt?.givens[cell] === 0 &&
+      game.attempt.progress.notes[cell] === 0 &&
+      !game.wheelNotes[cell],
+  ),
 );
 const presetNames: Record<string, string> = {
   "3x3": "Tiny",
@@ -101,6 +111,37 @@ watch(
     }
   },
 );
+const shameMessages: Partial<Record<CommandType, string>> = {
+  UNDO: "Time travel detected. The Tiwanaku elders saw that.",
+  REDO: "Time travel detected. The Tiwanaku elders saw that.",
+  RESTORE_CHECKPOINT: "Time travel detected. The Tiwanaku elders saw that.",
+  CHECK_SOLUTION: "Peeking at the answer key? Bold move.",
+  EXPLAIN: "You asked the oracle. The oracle is now judging you.",
+  HINT: "A tile fell from the sky. The gods will want credit for it.",
+};
+const shame = ref<HTMLDialogElement>();
+const shameMessage = ref("");
+// When the shaming action also solves the puzzle, the notice joins the victory popup instead of stacking a second dialog.
+const winShame = ref<{ attemptId: string; message: string }>();
+async function assistedCommand(type: CommandType) {
+  const before = game.attempt;
+  await game.command(type);
+  const after = game.attempt;
+  if (
+    !before ||
+    before.progress.assisted ||
+    after?.attemptId !== before.attemptId ||
+    !after.progress.assisted
+  )
+    return;
+  const message = shameMessages[type] ?? "";
+  if (after.status === "COMPLETED") {
+    winShame.value = { attemptId: after.attemptId, message };
+    return;
+  }
+  shameMessage.value = message;
+  if (!shame.value?.open) shame.value?.showModal();
+}
 async function pickWinner(tag: string) {
   const attemptId = game.attempt?.attemptId;
   if (!attemptId || winBusy.value) return;
@@ -178,7 +219,7 @@ async function onKeydown(event: KeyboardEvent) {
       const available = event.shiftKey
         ? game.attempt?.progress.canRedo
         : game.attempt?.progress.canUndo;
-      if (game.editable && available) void game.command(type);
+      if (game.editable && available) void assistedCommand(type);
     }
     return;
   }
@@ -235,7 +276,7 @@ function restore() {
       "Restore checkpoint values and notes? Time will not be reset. You can undo this restore.",
     )
   ) {
-    void game.command("RESTORE_CHECKPOINT");
+    void assistedCommand("RESTORE_CHECKPOINT");
   }
 }
 function restart() {
@@ -362,23 +403,38 @@ onUnmounted(() => {
           <template #actions>
             <button
               :disabled="boardDisabled || !game.attempt.progress.canUndo"
-              title="Ctrl+Z"
-              @click="game.command('UNDO')"
+              title="Ctrl+Z · Permanently marks this game as assisted"
+              @click="assistedCommand('UNDO')"
             >
               Undo
             </button>
             <button
               :disabled="boardDisabled || !game.attempt.progress.canRedo"
               title="Ctrl+Shift+Z"
-              @click="game.command('REDO')"
+              @click="assistedCommand('REDO')"
             >
               Redo
             </button>
             <button
               :disabled="boardDisabled"
-              @click="game.command('CHECK_SOLUTION')"
+              title="Check against the solution. Permanently marks this game as assisted."
+              @click="assistedCommand('CHECK_SOLUTION')"
             >
-              Verify entries
+              Verify
+            </button>
+            <button
+              :disabled="boardDisabled"
+              title="Frame a cell whose value follows directly from the board, with an explanation. Permanently marks this game as assisted."
+              @click="assistedCommand('EXPLAIN')"
+            >
+              Obvious hint
+            </button>
+            <button
+              :disabled="boardDisabled || !canHint"
+              title="Reveal and lock one random completely empty cell. Permanently marks this game as assisted."
+              @click="assistedCommand('HINT')"
+            >
+              Random hint
             </button>
             <button
               v-if="game.attempt.status === 'SUSPENDED'"
@@ -387,20 +443,20 @@ onUnmounted(() => {
               "
               @click="game.resume"
             >
-              Resume game
+              Resume
             </button>
             <button
               v-else-if="game.attempt.status !== 'COMPLETED'"
               :disabled="boardDisabled"
               @click="game.pause"
             >
-              Pause game
+              Pause
             </button>
             <button
               :disabled="!Object.keys(game.wheelNotes).length"
               @click="game.clearWheelNotes"
             >
-              Clear all notes
+              Clear notes
             </button>
           </template>
           <template #feedback="{ fullscreen }">
@@ -489,9 +545,13 @@ onUnmounted(() => {
                 }}</span
               >
               <span>{{
-                game.attempt.givens[game.selectedCell ?? -1]
-                  ? "Fixed clue"
-                  : "Editable cell"
+                game.attempt.progress.hintedCells.includes(
+                  game.selectedCell ?? -1,
+                )
+                  ? "Fixed hint"
+                  : game.attempt.givens[game.selectedCell ?? -1]
+                    ? "Fixed clue"
+                    : "Editable cell"
               }}</span>
             </div>
           </div>
@@ -524,11 +584,16 @@ onUnmounted(() => {
           <p>
             Left/right click changes a value. Mouse wheel over a cell writes a
             note that does not count as a click. Digits enter values; Delete
-            clears; arrows move selection. Clear all notes removes only
-            mouse-wheel notes, not entered values. Ctrl+Z undoes the last edited
-            cell, grouping successive value changes, without reducing clicks;
-            Ctrl+Shift+Z redoes it. Verify entries highlights incorrect values
-            without revealing the solution.
+            clears; arrows move selection. Clear notes removes only mouse-wheel
+            notes, not entered values. Ctrl+Z undoes the last edited cell,
+            grouping successive value changes, without reducing clicks;
+            Ctrl+Shift+Z redoes it. Verify highlights incorrect values without
+            revealing the solution. Obvious hint frames in green a cell whose
+            value follows directly from the board and explains why. Random hint
+            locks one random completely empty cell to its solution value, with a
+            blue ring. Undo, redo, checkpoint restoration, solution
+            verification, Obvious hint and Random hint permanently mark this
+            game and its saves as assisted.
           </p>
         </aside>
       </div>
@@ -555,6 +620,20 @@ onUnmounted(() => {
           <div class="win-trophy" aria-hidden="true">★</div>
           <p class="win-kicker">Puzzle solved</p>
           <h2 id="win-title">Well played!</h2>
+          <p>
+            {{
+              game.attempt.progress.assisted
+                ? "Assisted · Hall of Shame"
+                : "Pure · Hall of Fame"
+            }}
+          </p>
+          <p
+            v-if="winShame?.attemptId === game.attempt.attemptId"
+            class="win-busted"
+          >
+            <strong>Busted!</strong> {{ winShame.message }} This game (and all
+            its saves) now belongs to the Hall of Shame.
+          </p>
           <p class="win-board">
             {{ boardName }}
             <template v-if="game.attempt.puzzleSettings">
@@ -605,6 +684,25 @@ onUnmounted(() => {
           </div>
         </div>
       </dialog>
+      <dialog
+        ref="shame"
+        class="win-dialog shame-dialog"
+        aria-labelledby="shame-title"
+        @click.self="shame?.close()"
+      >
+        <div class="win-card">
+          <div class="win-trophy" aria-hidden="true">👀</div>
+          <p class="win-kicker">Assisted game</p>
+          <h2 id="shame-title">Busted!</h2>
+          <p>{{ shameMessage }}</p>
+          <p>This game (and all its saves) now belongs to the Hall of Shame.</p>
+          <div class="win-actions">
+            <button class="primary" @click="shame?.close()">
+              I regret nothing
+            </button>
+          </div>
+        </div>
+      </dialog>
       <dialog ref="help" class="rules-dialog" aria-labelledby="rules-title">
         <h2 id="rules-title">Reading the atlas</h2>
         <p>
@@ -630,10 +728,17 @@ onUnmounted(() => {
         <p>
           Undo or Ctrl+Z rolls back the last edited cell, grouping successive
           value changes on that cell, without reducing the click count. Redo or
-          Ctrl+Shift+Z restores the whole cell edit. Verify entries checks
-          filled cells against the solution and highlights only incorrect
-          entries, without showing the correct values. These controls also work
-          in fullscreen.
+          Ctrl+Shift+Z restores the whole cell edit. Verify checks filled cells
+          against the solution and highlights only incorrect entries, without
+          showing the correct values. These controls also work in fullscreen.
+          Obvious hint frames in green a cell whose value follows directly from
+          the visible board and explains the deduction; if some entries are
+          wrong, it highlights them like Verify instead. Random hint reveals a
+          random completely empty cell as a fixed blue-ringed clue, preserved by
+          undo and checkpoints. Undo, redo, checkpoint restoration, solution
+          verification, Obvious hint and Random hint permanently move the game
+          and its saves to Hall of Shame. Unassisted results stay in Hall of
+          Fame.
         </p>
         <p>
           Large maps start with readable scrollable cells. Use Fit overview for

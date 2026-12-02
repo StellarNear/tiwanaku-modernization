@@ -122,6 +122,7 @@ export const useGameStore = defineStore("game", () => {
     if (
       !current ||
       current.givens[cell] !== 0 ||
+      current.progress.hintedCells.includes(cell) ||
       current.status === "COMPLETED"
     )
       return;
@@ -584,7 +585,9 @@ export const useGameStore = defineStore("game", () => {
       return;
     if (
       ["SET_VALUE", "TOGGLE_NOTE", "CANDIDATES", "REVEAL"].includes(type) &&
-      (cell === undefined || current.givens[cell] !== 0)
+      (cell === undefined ||
+        current.givens[cell] !== 0 ||
+        current.progress.hintedCells.includes(cell))
     )
       return;
     if (
@@ -592,6 +595,7 @@ export const useGameStore = defineStore("game", () => {
       (!ownsEditor.value ||
         cell === undefined ||
         current.givens[cell] !== 0 ||
+        current.progress.hintedCells.includes(cell) ||
         current.status === "COMPLETED" ||
         current.values[cell] === value)
     )

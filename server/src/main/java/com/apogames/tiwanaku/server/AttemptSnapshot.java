@@ -24,6 +24,6 @@ public record AttemptSnapshot(
             long totalClicks, long totalMissClicks, Integer legacyAccuracy, boolean directValueEntryUsed,
             int reveals, boolean continuousConflictsUsed, boolean showConflicts, boolean canUndo, boolean canRedo,
             boolean hasCheckpoint, int[] conflicts, int[] candidates, String helpMessage,
-            long timingSequence) {
+            long timingSequence, boolean assisted, int[] hintedCells, Integer obviousCell) {
     }
 }

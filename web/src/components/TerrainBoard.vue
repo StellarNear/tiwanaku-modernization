@@ -151,7 +151,12 @@ watch(
 let wheelTravel = 0;
 /** One note step per wheel notch; small trackpad deltas accumulate first. */
 function wheel(index: number, event: WheelEvent) {
-  if (props.disabled || event.ctrlKey || props.attempt.givens[index] !== 0)
+  if (
+    props.disabled ||
+    event.ctrlKey ||
+    props.attempt.givens[index] !== 0 ||
+    props.attempt.progress.hintedCells.includes(index)
+  )
     return;
   event.preventDefault();
   const delta = event.deltaMode === 1 ? event.deltaY * 33 : event.deltaY;
@@ -167,7 +172,7 @@ function label(index: number) {
   const position = current.cellPolygons
     ? `Tile ${index + 1}`
     : `Row ${Math.floor(index / current.columns) + 1}, column ${(index % current.columns) + 1}`;
-  return `${position}, region ${current.regionIds[index] + 1}, ${current.givens[index] ? "given" : "editable"}, ${current.values[index] ? `value ${current.values[index]}` : "empty"}${notes ? `, notes ${notes}` : ""}${current.progress.conflicts.includes(index) ? ", conflict" : ""}`;
+  return `${position}, region ${current.regionIds[index] + 1}, ${current.progress.hintedCells.includes(index) ? "fixed hint" : current.givens[index] ? "given" : "editable"}, ${current.values[index] ? `value ${current.values[index]}` : "empty"}${notes ? `, notes ${notes}` : ""}${current.progress.conflicts.includes(index) ? ", conflict" : ""}${current.progress.obviousCell === index ? ", obvious" : ""}`;
 }
 async function focus(index: number) {
   await nextTick();
@@ -468,6 +473,12 @@ defineExpose({ focus, selectedBiome });
               :d="polygonGeometry.cellPaths[index]"
               aria-hidden="true"
             />
+            <path
+              v-if="attempt.progress.obviousCell !== null"
+              class="poly-obvious-outline"
+              :d="polygonGeometry.cellPaths[attempt.progress.obviousCell]"
+              aria-hidden="true"
+            />
           </svg>
           <template
             v-for="(center, index) in polygonGeometry.centroids"
@@ -476,7 +487,10 @@ defineExpose({ focus, selectedBiome });
             <span
               v-if="attempt.values[index] || wheelNotes?.[index]"
               class="poly-label"
-              :class="{ given: attempt.givens[index] !== 0 }"
+              :class="{
+                given: attempt.givens[index] !== 0,
+                hinted: attempt.progress.hintedCells.includes(index),
+              }"
               :style="{
                 left: `${center[0] * tileScale}px`,
                 top: `${center[1] * tileScale}px`,
@@ -512,8 +526,10 @@ defineExpose({ focus, selectedBiome });
               class="cell"
               :class="{
                 given: attempt.givens[index] !== 0,
+                hinted: attempt.progress.hintedCells.includes(index),
                 selected: selected === index,
                 conflict: attempt.progress.conflicts.includes(index),
+                obvious: attempt.progress.obviousCell === index,
               }"
               :aria-label="label(index)"
               :aria-pressed="selected === index"
@@ -543,6 +559,22 @@ defineExpose({ focus, selectedBiome });
                   pathLength="100"
                 />
               </svg>
+              <svg
+                v-if="attempt.progress.obviousCell === index"
+                class="cell-conflict-overlay"
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <rect
+                  class="cell-obvious-outline"
+                  x="0"
+                  y="0"
+                  width="100"
+                  height="100"
+                />
+              </svg>
               <span
                 v-if="attempt.values[index]"
                 class="cell-value"
@@ -569,8 +601,9 @@ defineExpose({ focus, selectedBiome });
       >
     </p>
     <p class="atlas-caption">
-      Outlines trace each connected region. Red rings mark fixed clues; terrain
-      is decorative and never changes the rules.
+      Outlines trace each connected region. Red rings mark starting clues; blue
+      rings mark fixed hints; a green frame marks an obvious cell. Terrain is
+      decorative and never changes the rules.
     </p>
   </div>
 </template>

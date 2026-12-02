@@ -136,6 +136,7 @@ async function generate() {
               }}<template v-if="save.difficulty">
                 · {{ save.difficulty }}</template
               >
+              · {{ save.assisted ? "Assisted" : "Pure" }}
             </p>
           </div>
           <div class="save-actions">

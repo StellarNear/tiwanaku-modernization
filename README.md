@@ -1,4 +1,4 @@
-# Tiwanaku 1.1.0
+# Tiwanaku 2.0.0
 
 Tiwanaku is a local Java 25 game with a Vue 3 interface served at
 `http://localhost:8080`. The browser UI is bundled into the application JAR;
@@ -120,12 +120,12 @@ its heading, separate from map creation. On desktop, map settings and difficulty
 guidance appear side by side; narrow screens stack them above **Generate puzzle**.
 
 The timer continues while the game page is open, including when switching browser
-tabs or alt-tabbing. Use **Pause game** to stop it deliberately. Leaving the play
+tabs or alt-tabbing. Use **Pause** to stop it deliberately. Leaving the play
 page or closing/reloading still pauses the game; resume explicitly afterward.
 Browser background throttling does not pause an otherwise active game.
 
-**Pause game / Resume game** and **Clear all notes** are available in fullscreen
-as well as the normal board view. Clear all notes removes the mouse-wheel scratch
+**Pause / Resume** and **Clear notes** are available in fullscreen
+as well as the normal board view. Clear notes removes the mouse-wheel scratch
 notes for the current puzzle only; entered values and fixed clues are unchanged.
 Scratch notes on polygon tiles are inset within the tile's inscribed circle.
 
@@ -134,7 +134,7 @@ undoes the last cell edit and **Ctrl+Shift+Z** redoes it. Successive value chang
 on the same cell are grouped: cycling 0 → 1 → 2 → 3 is undone directly to 0.
 Editing another cell starts a new undo group; notes, checkpoints and undo/redo
 also separate groups. Undo preserves accumulated clicks,
-entries and elapsed time. **Verify entries** compares filled cells against the
+entries and elapsed time. **Verify** compares filled cells against the
 saved solution on the server and highlights incorrect entries with the existing
 animated red outlines, without revealing correct values or flagging empty cells.
 The highlights clear or return to normal duplicate detection on the next board
@@ -143,6 +143,30 @@ action. The upper-right game information also shows the current local clock
 compact controls and game information, with zoom and overview controls hidden.
 Outside fullscreen, the map viewport has a stable height and reserves scrollbar
 space to avoid repeated resizing when scrollbars appear.
+
+**Obvious hint**, next to **Verify** (also in fullscreen), first checks entered values against the
+solution: if any are wrong, it highlights them exactly like Verify and
+stops. Otherwise it frames in green one cell whose value follows directly from
+the visible board (only one value left for the cell, or only one place left for
+a value in its region) and explains the deduction in the help message. The frame
+and message clear on the next board action; the cell is not filled.
+
+**Random hint** fills one random completely empty cell (no entered value or
+notes) with its solution value.
+The new clue is locked and ringed in vivid blue; starting clues keep their red
+rings. Hints survive undo, redo, checkpoints, saving and reloading.
+
+Undo (including Ctrl+Z), redo, restoring a checkpoint, verifying entries,
+Obvious hint or Random hint permanently marks the game as **assisted**. Notes
+(including mouse-wheel notes) never do. The first assisted action shows a
+"Busted!" popup (when that action also solves the puzzle, the same notice
+appears inside the victory popup); the board does not display the status otherwise. This status
+also applies to earlier manual saves and other loaded copies of the same game;
+loading an older save cannot remove it. A fresh restart is a separate replay
+attempt. Difficulty names are unchanged. **Hall of Fame** lists pure completed
+games; **Hall of Shame** lists assisted completed games, with independent filtered
+statistics. Assisted does not mean unsolved. Existing games and old imports are
+considered pure by default. Logical exports/imports preserve the status.
 
 The leaderboard supports difficulty filtering, including **Unknown / legacy**
 for results without saved difficulty metadata. Old **TITAN (legacy)** results

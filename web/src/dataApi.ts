@@ -39,6 +39,7 @@ export const historyEntrySchema = z.strictObject({
   legacyAccuracy: integer.max(100).nullable(),
   totalClicks: integer.nullable(),
   totalMissClicks: integer.nullable(),
+  assisted: z.boolean().default(false),
   assistance: z
     .strictObject({
       wrongEntries: integer.nullable(),

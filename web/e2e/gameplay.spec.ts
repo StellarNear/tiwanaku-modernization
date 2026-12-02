@@ -11,6 +11,14 @@ import {
   resultSchema,
 } from "../src/api";
 
+async function dismissBusted(page: Page, text: string) {
+  const dialog = page.getByRole("dialog", { name: "Busted!" });
+  await expect(dialog).toContainText(text);
+  await expect(dialog).toContainText("Hall of Shame");
+  await dialog.getByRole("button", { name: "I regret nothing" }).click();
+  await expect(dialog).not.toBeVisible();
+}
+
 async function openGame(
   page: Page,
   request: APIRequestContext,
@@ -270,7 +278,7 @@ test("wheel notes, cycling, history, pause/reload and replay are persisted", asy
   await page.reload();
   await expect(note).toHaveText(String(regionSize));
   await expect(page.locator(".board-meta")).toContainText("SUSPENDED");
-  await page.getByRole("button", { name: "Resume game", exact: true }).click();
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
   await expect(page.locator(".board-meta")).toContainText("READY");
   await expect(note).toHaveText(String(regionSize));
   await expect(page.getByLabel("Total clicks")).toHaveText("0");
@@ -286,6 +294,7 @@ test("wheel notes, cycling, history, pause/reload and replay are persisted", asy
   await expect(page.locator(".cell").nth(cell)).toHaveText("1");
   await expect(note).toHaveCount(0);
   await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await dismissBusted(page, "Time travel detected");
   await expect(page.locator(".cell").nth(cell)).toHaveText("");
   await page.getByRole("button", { name: "Redo", exact: true }).click();
   await expect(page.locator(".cell").nth(cell)).toHaveText("1");
@@ -296,13 +305,13 @@ test("wheel notes, cycling, history, pause/reload and replay are persisted", asy
     .getByRole("button", { name: "Restore checkpoint", exact: true })
     .click();
   await expect(page.locator(".cell").nth(cell)).toHaveText("");
-  await page.getByRole("button", { name: "Pause game", exact: true }).click();
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
   await expect(page.locator(".board-meta")).toContainText("SUSPENDED");
   const stopped = await page.getByLabel("Active elapsed time").textContent();
   await page.reload();
   await expect(page.locator(".board-meta")).toContainText("SUSPENDED");
   await expect(page.getByLabel("Active elapsed time")).toHaveText(stopped!);
-  await page.getByRole("button", { name: "Resume game", exact: true }).click();
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
   await expect(page.locator(".board-meta")).toContainText("PLAYING");
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   const saved = attemptSchema.parse(
@@ -371,6 +380,7 @@ test("fullscreen undo groups cell edits and the minute clock runs while paused",
   await other.click();
   await expect(other.locator(".cell-value")).toHaveText("1");
   await page.keyboard.press("Control+z");
+  await dismissBusted(page, "Time travel detected");
   await expect(other.locator(".cell-value")).toHaveCount(0);
   await expect(target.locator(".cell-value")).toHaveText("3");
   await page.keyboard.press("Control+z");
@@ -381,12 +391,12 @@ test("fullscreen undo groups cell edits and the minute clock runs while paused",
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(target.locator(".cell-value")).toHaveCount(0);
   await expect(page.getByLabel("Total clicks")).toHaveText("4");
-  await page.getByRole("button", { name: "Pause game", exact: true }).click();
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Undo", exact: true }),
   ).toBeDisabled();
   await expect(
-    page.getByRole("button", { name: "Verify entries", exact: true }),
+    page.getByRole("button", { name: "Verify", exact: true }),
   ).toBeDisabled();
   const clock = page.getByLabel("Current local time");
   const before = await clock.textContent();
@@ -431,7 +441,7 @@ test("fullscreen has a single compact toolbar without zoom or overview controls"
     page.getByRole("button", { name: /Fit overview|Readable size/ }),
   ).toHaveCount(0);
   const toolbar = page.locator(".viewport-controls");
-  await expect(toolbar.locator("button")).toHaveCount(6);
+  await expect(toolbar.locator("button")).toHaveCount(8);
   const fitsOnOneLine = () =>
     toolbar.evaluate((element) => {
       const boxes = Array.from(
@@ -444,9 +454,8 @@ test("fullscreen has a single compact toolbar without zoom or overview controls"
       );
     });
   await expect.poll(fitsOnOneLine).toBe(true);
-  await page
-    .getByRole("button", { name: "Verify entries", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Verify", exact: true }).click();
+  await dismissBusted(page, "answer key");
   await expect(
     page
       .getByRole("status")
@@ -531,10 +540,11 @@ for (const shape of ["SQUARE", "HEXAGON"]) {
       .locator(shape === "SQUARE" ? ".cell" : ".poly-cell")
       .nth(cell);
     const verify = page.getByRole("button", {
-      name: "Verify entries",
+      name: "Verify",
       exact: true,
     });
     await verify.click();
+    await dismissBusted(page, "answer key");
     await expect(
       page
         .getByRole("status")
@@ -580,6 +590,143 @@ for (const shape of ["SQUARE", "HEXAGON"]) {
   });
 }
 
+for (const shape of ["SQUARE", "HEXAGON"]) {
+  test(`${shape} hints lock empty cells with permanent blue rings in fullscreen and saved games`, async ({
+    page,
+    request,
+  }) => {
+    const { board } = await openGame(page, request, 7, 5, false, shape);
+    const cells = page.locator(shape === "SQUARE" ? ".cell" : ".poly-cell");
+    const editable = board.givens.flatMap((value, cell) =>
+      value === 0 ? [cell] : [],
+    );
+    expect(editable.length).toBeGreaterThan(2);
+    await cells.nth(editable[0]).hover();
+    await page.mouse.wheel(0, -100);
+    await expect(page.locator(".wheel-note")).toHaveText("1");
+    await cells.nth(editable[1]).click();
+    await page.keyboard.press("1");
+    await expect(cells.nth(editable[1])).toHaveAttribute(
+      "aria-label",
+      /value 1/,
+    );
+    await page
+      .getByRole("button", { name: "Save checkpoint", exact: true })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "Restore checkpoint", exact: true }),
+    ).toBeEnabled();
+    await page
+      .getByRole("button", { name: "Fullscreen map", exact: true })
+      .click();
+    const sheet = page.locator(".map-fullscreen");
+    await sheet
+      .getByRole("button", { name: "Random hint", exact: true })
+      .click();
+    await dismissBusted(page, "fell from the sky");
+    const hinted = page.locator(".hinted");
+    await expect(hinted).toHaveCount(1);
+    const hint = hinted.locator(".cell-value");
+    const value = await hint.textContent();
+    await expect(hint).toHaveCSS("border-top-color", "rgb(0, 71, 255)");
+    const hintedCell = page.getByRole("button", { name: /fixed hint/ });
+    await expect(hintedCell).toHaveCount(1);
+    await sheet.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(hint).toHaveText(value!);
+    await hintedCell.click();
+    await page.keyboard.press("Delete");
+    await expect(hint).toHaveText(value!);
+    await sheet
+      .getByRole("button", { name: "Exit fullscreen", exact: true })
+      .click();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page
+      .getByRole("button", { name: "Restore checkpoint", exact: true })
+      .click();
+    await expect(hint).toHaveText(value!);
+    await page.getByRole("button", { name: "Save game", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "Save game" })
+      .getByRole("button", { name: "Save", exact: true })
+      .click();
+    await expect(
+      page.getByRole("dialog", { name: "Save game" }),
+    ).not.toBeVisible();
+    await page.reload();
+    await expect(hint).toHaveText(value!);
+    await expect(hint).toHaveCSS("border-top-color", "rgb(0, 71, 255)");
+    // The reloaded save is already assisted, so verifying shows no new popup.
+    await page.getByRole("button", { name: "Resume", exact: true }).click();
+    await page.getByRole("button", { name: "Verify", exact: true }).click();
+    await expect(
+      page.getByRole("status").filter({ hasText: "correct" }),
+    ).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Busted!" })).toHaveCount(0);
+  });
+}
+
+test("obvious shows wrong entries first, then frames a deducible cell in green with an explanation", async ({
+  page,
+  request,
+}) => {
+  const { board } = await openGame(page, request, 2, 1);
+  const empty = board.givens.indexOf(0);
+  const cell = page.locator(".cell").nth(empty);
+  await cell.click();
+  await page.keyboard.press(String(board.givens[1 - empty]));
+  await page.getByRole("button", { name: "Obvious hint", exact: true }).click();
+  await expect(cell).toHaveClass(/conflict/);
+  await expect(
+    page.getByRole("status").filter({ hasText: "incorrect" }),
+  ).toBeVisible();
+  await expect(page.locator(".cell.obvious")).toHaveCount(0);
+  await dismissBusted(page, "oracle");
+  await page.keyboard.press("Delete");
+  await page.getByRole("button", { name: "Obvious hint", exact: true }).click();
+  await expect(cell).toHaveClass(/obvious/);
+  await expect(cell.locator(".cell-obvious-outline")).toBeVisible();
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: "Obvious: the green cell must be" }),
+  ).toBeVisible();
+});
+
+test("hint victories go only to Hall of Shame while pure victories stay in Hall of Fame", async ({
+  page,
+  request,
+}) => {
+  const { board: pure } = await openGame(page, request, 2, 1);
+  const empty = pure.givens.indexOf(0);
+  await page.locator(".cell").nth(empty).click();
+  await page.keyboard.press(String(3 - pure.givens[1 - empty]));
+  await expect(
+    page.getByRole("dialog", { name: "Well played!" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "New puzzle", exact: true }).click();
+  const { board: assisted } = await openGame(page, request, 2, 1);
+  await page.getByRole("button", { name: "Random hint", exact: true }).click();
+  const busted = page.getByRole("dialog", { name: "Well played!" });
+  await expect(busted).toContainText("Hall of Shame");
+  await expect(busted).toContainText(
+    "Busted! A tile fell from the sky. The gods will want credit for it.",
+  );
+  await expect(page.getByRole("dialog", { name: "Busted!" })).toHaveCount(0);
+  await page.getByRole("button", { name: "New puzzle", exact: true }).click();
+  await page.goto("/history");
+  const pureRow = page.locator(`[data-record-id="${pure.attemptId}"]`);
+  const assistedRow = page.locator(`[data-record-id="${assisted.attemptId}"]`);
+  await expect(pureRow).toBeVisible();
+  await expect(assistedRow).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Hall of Shame", exact: true })
+    .click();
+  await expect(assistedRow).toBeVisible();
+  await expect(pureRow).toHaveCount(0);
+  await page.getByLabel("Difficulty filter").selectOption("EASY");
+  await expect(assistedRow).toBeVisible();
+});
+
 test("fullscreen exposes pause/resume and clearing notes persists without changing values", async ({
   page,
   request,
@@ -593,14 +740,14 @@ test("fullscreen exposes pause/resume and clearing notes persists without changi
   }
   await expect(page.locator(".wheel-note")).not.toHaveCount(0);
   const values = await page.locator(".cell-value").allTextContents();
-  await page.getByRole("button", { name: "Pause game", exact: true }).click();
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
   await page
     .getByRole("button", { name: "Fullscreen map", exact: true })
     .click();
   await expect(page.locator(".atlas-sheet")).toHaveClass(/map-fullscreen/);
   await page
     .locator(".map-fullscreen")
-    .getByRole("button", { name: "Resume game", exact: true })
+    .getByRole("button", { name: "Resume", exact: true })
     .click();
   await expect(page.locator(".board-meta")).toContainText("READY");
   await page.evaluate(() => {
@@ -615,7 +762,7 @@ test("fullscreen exposes pause/resume and clearing notes persists without changi
   });
   await page
     .locator(".map-fullscreen")
-    .getByRole("button", { name: "Clear all notes", exact: true })
+    .getByRole("button", { name: "Clear notes", exact: true })
     .click();
   await expect(page.locator(".map-fullscreen [role=alert]")).toContainText(
     "Could not clear notes: Browser storage is blocked",
@@ -623,7 +770,7 @@ test("fullscreen exposes pause/resume and clearing notes persists without changi
   await expect(page.locator(".wheel-note")).not.toHaveCount(0);
   await page
     .locator(".map-fullscreen")
-    .getByRole("button", { name: "Clear all notes", exact: true })
+    .getByRole("button", { name: "Clear notes", exact: true })
     .click();
   await expect(page.locator(".wheel-note")).toHaveCount(0);
   await expect(page.locator(".map-fullscreen [role=alert]")).toHaveCount(0);
@@ -636,7 +783,7 @@ test("fullscreen exposes pause/resume and clearing notes persists without changi
   await expect(page.locator(".cell")).toHaveCount(9);
   await expect(page.locator(".wheel-note")).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "Clear all notes", exact: true }),
+    page.getByRole("button", { name: "Clear notes", exact: true }),
   ).toBeDisabled();
 });
 
@@ -677,7 +824,7 @@ test("hiding or blurring the browser keeps play and elapsed time running", async
     document.dispatchEvent(new Event("visibilitychange"));
   });
   await expect(page.locator(".board-meta")).toContainText("PLAYING");
-  await page.getByRole("button", { name: "Pause game", exact: true }).click();
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
   await expect(page.locator(".board-meta")).toContainText("SUSPENDED");
   expect(pauseRequests).toHaveLength(1);
 });

@@ -5,12 +5,16 @@ import com.apogames.tiwanaku.engine.PuzzleDefinition;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.TreeSet;
+import java.util.concurrent.ThreadLocalRandom;
 
 public final class GameProgress {
     public int[] notes;
     public long elapsedMillis;
     public boolean started;
     public boolean replay;
+    public boolean assisted;
+    public int[] hintValues;
     public int valueEntryCount;
     public int wrongEntryCount;
     public long[] clickCounts;
@@ -30,6 +34,7 @@ public final class GameProgress {
     public int[] conflicts = new int[0];
     public int[] candidates = new int[0];
     public String helpMessage = "";
+    public Integer obviousCell;
     public String timerProcessId;
     public long timerBaselineNanos;
     public long timerBaselineElapsed;
@@ -41,13 +46,17 @@ public final class GameProgress {
     public static GameProgress initial(int cells, boolean replay) {
         GameProgress progress = new GameProgress();
         progress.notes = new int[cells];
+        progress.hintValues = new int[cells];
         progress.clickCounts = new long[cells];
         progress.clickMissCounts = new long[cells];
         progress.replay = replay;
         return progress;
     }
 
-    public void ensureClickStats(int cells) {
+    public void ensureCellArrays(int cells) {
+        if (hintValues == null) hintValues = new int[cells];
+        if (hintValues.length != cells)
+            throw new IllegalStateException("Saved hints do not match the puzzle dimensions");
         if (clickCounts == null || clickMissCounts == null) directValueEntryUsed = true;
         if (clickCounts == null) clickCounts = new long[cells];
         if (clickMissCounts == null) clickMissCounts = new long[cells];
@@ -103,11 +112,18 @@ public final class GameProgress {
     public void restore(Frame frame, int[] values) {
         System.arraycopy(frame.values(), 0, values, 0, values.length);
         notes = frame.notes().clone();
+        for (int cell = 0; cell < values.length; cell++) {
+            if (hintValues[cell] != 0) {
+                values[cell] = hintValues[cell];
+                notes[cell] = 0;
+            }
+        }
     }
 
-    public void edit(PuzzleDefinition puzzle, int[] solution, int[] values, AttemptCommand command) {
+    public void edit(PuzzleDefinition puzzle, int[] solution, int[] values, int[] wheelNotes, AttemptCommand command) {
         int cell = command.cellIndex() == null ? -1 : command.cellIndex();
         helpMessage = "";
+        obviousCell = null;
         switch (command.type()) {
             case SET_VALUE, CYCLE_VALUE, REVEAL -> {
                 if (command.type() == AttemptCommand.CommandType.CYCLE_VALUE
@@ -115,7 +131,8 @@ public final class GameProgress {
                     throw ApiException.badRequest("Cycle direction must be 1 or -1");
                 }
                 if (command.type() == AttemptCommand.CommandType.CYCLE_VALUE
-                        && cell >= 0 && cell < puzzle.cellCount() && puzzle.givenAt(cell) != 0) {
+                        && cell >= 0 && cell < puzzle.cellCount()
+                        && (puzzle.givenAt(cell) != 0 || hintValues[cell] != 0)) {
                     registerWastedClick();
                     break;
                 }
@@ -126,6 +143,7 @@ public final class GameProgress {
                 } else if (command.type() == AttemptCommand.CommandType.REVEAL) {
                     value = solution[cell];
                     reveals++;
+                    assisted = true;
                     directValueEntryUsed = true;
                 } else {
                     value = command.value() == null ? -1 : command.value();
@@ -165,6 +183,7 @@ public final class GameProgress {
             }
             case UNDO -> {
                 if (undo.isEmpty()) throw ApiException.conflict("There is no move to undo");
+                assisted = true;
                 directValueEntryUsed = true;
                 valueEditCell = null;
                 redo.add(new Frame(values.clone(), notes.clone()));
@@ -172,6 +191,7 @@ public final class GameProgress {
             }
             case REDO -> {
                 if (redo.isEmpty()) throw ApiException.conflict("There is no move to redo");
+                assisted = true;
                 directValueEntryUsed = true;
                 valueEditCell = null;
                 undo.add(new Frame(values.clone(), notes.clone()));
@@ -183,6 +203,7 @@ public final class GameProgress {
             }
             case RESTORE_CHECKPOINT -> {
                 if (checkpoint == null) throw ApiException.conflict("No checkpoint has been saved");
+                assisted = true;
                 directValueEntryUsed = true;
                 remember(values);
                 restore(checkpoint, values);
@@ -199,33 +220,58 @@ public final class GameProgress {
                 helpMessage = "Highlighted cells contain duplicate values, not necessarily every wrong answer.";
             }
             case CHECK_SOLUTION -> {
-                List<Integer> wrongCells = new ArrayList<>();
-                for (int index = 0; index < values.length; index++) {
-                    if (values[index] != 0 && values[index] != solution[index]) wrongCells.add(index);
-                }
-                conflicts = wrongCells.stream().mapToInt(Integer::intValue).toArray();
+                assisted = true;
+                conflicts = wrongCells(values, solution);
                 helpMessage = conflicts.length == 0
                         ? "All entered values are correct. Empty cells have not been checked."
                         : "Highlighted entries are incorrect. The correct values are not revealed.";
             }
+            case HINT -> {
+                List<Integer> emptyCells = new ArrayList<>();
+                for (int index = 0; index < values.length; index++) {
+                    if (puzzle.givenAt(index) == 0 && hintValues[index] == 0 && values[index] == 0
+                            && notes[index] == 0 && (wheelNotes == null || wheelNotes[index] == 0)) {
+                        emptyCells.add(index);
+                    }
+                }
+                if (emptyCells.isEmpty()) throw ApiException.conflict("No completely empty cell is available for a hint");
+                int empty = emptyCells.get(ThreadLocalRandom.current().nextInt(emptyCells.size()));
+                values[empty] = solution[empty];
+                hintValues[empty] = solution[empty];
+                assisted = true;
+                reveals++;
+                directValueEntryUsed = true;
+                valueEntryCount++;
+                valueEditCell = null;
+                redo.clear();
+                helpMessage = "A solution value was revealed as a fixed blue-ringed clue. This game is assisted.";
+            }
             case CANDIDATES -> {
                 requireEditableCell(puzzle, cell);
+                assisted = true;
                 candidateRequests++;
                 candidates = candidates(puzzle, values, cell);
                 helpMessage = "Candidates are legal under visible entries, not a global solvability guarantee.";
             }
             case EXPLAIN -> {
+                assisted = true;
                 explanationRequests++;
-                helpMessage = "No single-candidate deduction is available. This is not a full logical solver.";
-                for (int index = 0; index < values.length; index++) {
-                    if (values[index] == 0) {
-                        int[] legal = candidates(puzzle, values, index);
-                        if (legal.length == 1) {
-                            helpMessage = "Cell " + (index + 1) + " has only candidate " + legal[0]
-                                    + " after excluding its region and eight neighbors.";
-                            break;
-                        }
-                    }
+                int[] wrong = wrongCells(values, solution);
+                if (wrong.length > 0) {
+                    // Deductions from wrong entries could be wrong too, so show the errors like Verify entries.
+                    conflicts = wrong;
+                    candidates = new int[0];
+                    helpMessage = "Highlighted entries are incorrect. Fix them before looking for an obvious cell.";
+                    return;
+                }
+                List<Obvious> found = obviousCells(puzzle, values);
+                if (found.isEmpty()) {
+                    helpMessage = "No obvious cell right now: every empty cell still has several possible values. "
+                            + "Try a random hint.";
+                } else {
+                    Obvious pick = found.get(ThreadLocalRandom.current().nextInt(found.size()));
+                    obviousCell = pick.cell();
+                    helpMessage = pick.explanation();
                 }
             }
             default -> throw ApiException.badRequest("Not a board command");
@@ -256,7 +302,8 @@ public final class GameProgress {
 
     private void requireEditableCell(PuzzleDefinition puzzle, int cell) {
         if (cell < 0 || cell >= puzzle.cellCount()) throw ApiException.badRequest("A valid cell is required");
-        if (puzzle.givenAt(cell) != 0) throw ApiException.conflict("Given cells cannot be changed");
+        if (puzzle.givenAt(cell) != 0 || hintValues[cell] != 0)
+            throw ApiException.conflict("Fixed clues cannot be changed");
     }
 
     private static boolean related(PuzzleDefinition puzzle, int first, int second) {
@@ -265,6 +312,76 @@ public final class GameProgress {
             if (neighbor == second) return true;
         }
         return false;
+    }
+
+    record Obvious(int cell, String explanation) { }
+
+    private static int[] wrongCells(int[] values, int[] solution) {
+        List<Integer> wrong = new ArrayList<>();
+        for (int index = 0; index < values.length; index++) {
+            if (values[index] != 0 && values[index] != solution[index]) wrong.add(index);
+        }
+        return wrong.stream().mapToInt(Integer::intValue).toArray();
+    }
+
+    /** Cells whose value follows directly from visible entries: single candidates and region hidden singles. */
+    static List<Obvious> obviousCells(PuzzleDefinition puzzle, int[] values) {
+        List<Obvious> found = new ArrayList<>();
+        boolean[] seen = new boolean[values.length];
+        for (int cell = 0; cell < values.length; cell++) {
+            if (values[cell] != 0) continue;
+            int[] legal = candidates(puzzle, values, cell);
+            if (legal.length != 1) continue;
+            TreeSet<Integer> inRegion = new TreeSet<>();
+            for (int other = 0; other < values.length; other++) {
+                if (other != cell && values[other] != 0 && puzzle.regionIdAt(other) == puzzle.regionIdAt(cell))
+                    inRegion.add(values[other]);
+            }
+            TreeSet<Integer> nearby = new TreeSet<>();
+            for (int neighbor : puzzle.topology().conflictNeighbors(cell)) {
+                if (values[neighbor] != 0 && !inRegion.contains(values[neighbor])) nearby.add(values[neighbor]);
+            }
+            StringBuilder text = new StringBuilder("Obvious: the green cell must be " + legal[0]
+                    + ". Its region of " + puzzle.regionSizeAt(cell) + " cells");
+            if (!inRegion.isEmpty()) text.append(" already contains ").append(join(inRegion));
+            if (!inRegion.isEmpty() && !nearby.isEmpty()) text.append(", and");
+            if (!nearby.isEmpty()) text.append(" its neighbors contain ").append(join(nearby));
+            text.append(", so ").append(legal[0]).append(" is the only value left.");
+            found.add(new Obvious(cell, text.toString()));
+            seen[cell] = true;
+        }
+        for (int region = 0; region < puzzle.regionCount(); region++) {
+            List<Integer> empty = new ArrayList<>();
+            boolean[] present = new boolean[puzzle.regionSize(region) + 1];
+            for (int cell = 0; cell < values.length; cell++) {
+                if (puzzle.regionIdAt(cell) != region) continue;
+                if (values[cell] == 0) empty.add(cell);
+                else if (values[cell] <= puzzle.regionSize(region)) present[values[cell]] = true;
+            }
+            for (int value = 1; value <= puzzle.regionSize(region); value++) {
+                if (present[value]) continue;
+                int only = -1;
+                int places = 0;
+                final int needed = value;
+                for (int cell : empty) {
+                    if (Arrays.stream(candidates(puzzle, values, cell)).anyMatch(legal -> legal == needed)) {
+                        places++;
+                        only = cell;
+                    }
+                }
+                if (places == 1 && !seen[only]) {
+                    seen[only] = true;
+                    found.add(new Obvious(only, "Obvious: the green cell must be " + value + ". Its region of "
+                            + puzzle.regionSize(region) + " cells still needs a " + value
+                            + ", and every other empty cell of that region touches a " + value + "."));
+                }
+            }
+        }
+        return found;
+    }
+
+    private static String join(TreeSet<Integer> values) {
+        return values.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(", "));
     }
 
     public static int[] candidates(PuzzleDefinition puzzle, int[] values, int cell) {

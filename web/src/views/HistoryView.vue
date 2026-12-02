@@ -30,6 +30,7 @@ const player = ref(""),
   mapSize = ref(""),
   shape = ref(""),
   difficulty = ref(""),
+  assistance = ref("unassisted"),
   sort = ref("date-desc");
 const source = ref(""),
   format = ref("legacy"),
@@ -61,7 +62,10 @@ function boardLabel(size: string) {
   if (size === "TITAN") return "TITAN (legacy)";
   return presetSizes.find(([value]) => value === size)?.[1] ?? size;
 }
-watch([player, mapSize, shape, difficulty, sort], () => void refresh());
+watch(
+  [player, mapSize, shape, difficulty, assistance, sort],
+  () => void refresh(),
+);
 watch([source, format], () => {
   preview.value = undefined;
 });
@@ -90,7 +94,7 @@ async function fetchHistory() {
     player: player.value,
     mapSize: mapSize.value,
     scoring: "",
-    assistance: "",
+    assistance: assistance.value,
     sort: sort.value,
     shape: shape.value,
     difficulty: difficulty.value,
@@ -112,6 +116,7 @@ async function fetchHistory() {
     mapSize.value ||
     shape.value ||
     difficulty.value ||
+    assistance.value ||
     sort.value !== "date-desc"
       ? dataRequest(`/api/v1/history?${allPlayersQuery}`, historySchema)
       : filteredRequest;
@@ -299,6 +304,27 @@ onMounted(() => void refresh());
 <template>
   <section class="page-panel history-panel">
     <h2>{{ t("history") }}</h2>
+    <div class="play-toolbar leaderboard-tabs" aria-label="Leaderboard">
+      <button
+        :aria-pressed="assistance === 'unassisted'"
+        @click="assistance = 'unassisted'"
+      >
+        Hall of Fame
+      </button>
+      <button
+        :aria-pressed="assistance === 'assisted'"
+        @click="assistance = 'assisted'"
+      >
+        Hall of Shame
+      </button>
+    </div>
+    <p>
+      {{
+        assistance === "assisted"
+          ? "Assisted games: undo, checkpoint restoration, verification or solution help was used."
+          : "Pure games: no undo, checkpoint restoration, verification or solution help. Older games are considered pure."
+      }}
+    </p>
     <p v-if="busy" role="status">Loading/saving local data...</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="message" role="status">{{ message }}</p>
