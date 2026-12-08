@@ -164,14 +164,20 @@ appears inside the victory popup); the board does not display the status otherwi
 also applies to earlier manual saves and other loaded copies of the same game;
 loading an older save cannot remove it. A fresh restart is a separate replay
 attempt. Difficulty names are unchanged. **Hall of Fame** lists pure completed
-games; **Hall of Shame** lists assisted completed games, with independent filtered
-statistics. Assisted does not mean unsolved. Existing games and old imports are
-considered pure by default. Logical exports/imports preserve the status.
+games and remains selected by default; **Hall of Shame** lists assisted completed
+games. **All board** combines both, including their total time and other statistics.
+All three modes respect the selected filters. Assisted does not mean unsolved.
+Existing games and old imports are considered pure by default. Logical
+exports/imports preserve the status.
 
 The leaderboard supports difficulty filtering, including **Unknown / legacy**
 for results without saved difficulty metadata. Old **TITAN (legacy)** results
 remain separate from modern **Titan · 20 × 12** results; their original data is
 not changed or merged.
+
+The **15 × 10** preset is named **Uber** throughout the interface, including
+previously saved games and history. These records store dimensions rather than
+the display name, so no data migration is needed.
 
 ## Legacy application and hosted page
 

@@ -46,7 +46,7 @@ const presetSizes = [
   ["5x5", "Compact · 5 × 5"],
   ["7x5", "Medium · 7 × 5"],
   ["9x5", "Large · 9 × 5"],
-  ["15x10", "Huge · 15 × 10"],
+  ["15x10", "Uber · 15 × 10"],
   ["20x12", "Titan · 20 × 12"],
 ] as const;
 const sizeOptions = computed(() => [
@@ -317,12 +317,17 @@ onMounted(() => void refresh());
       >
         Hall of Shame
       </button>
+      <button :aria-pressed="assistance === ''" @click="assistance = ''">
+        All board
+      </button>
     </div>
     <p>
       {{
-        assistance === "assisted"
-          ? "Assisted games: undo, checkpoint restoration, verification or solution help was used."
-          : "Pure games: no undo, checkpoint restoration, verification or solution help. Older games are considered pure."
+        assistance === ""
+          ? "All completed games: pure and assisted games, with combined statistics for the selected filters."
+          : assistance === "assisted"
+            ? "Assisted games: undo, checkpoint restoration, verification or solution help was used."
+            : "Pure games: no undo, checkpoint restoration, verification or solution help. Older games are considered pure."
       }}
     </p>
     <p v-if="busy" role="status">Loading/saving local data...</p>

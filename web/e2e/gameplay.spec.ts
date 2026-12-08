@@ -725,6 +725,9 @@ test("hint victories go only to Hall of Shame while pure victories stay in Hall 
   await expect(pureRow).toHaveCount(0);
   await page.getByLabel("Difficulty filter").selectOption("EASY");
   await expect(assistedRow).toBeVisible();
+  await page.getByRole("button", { name: "All board", exact: true }).click();
+  await expect(assistedRow).toBeVisible();
+  await expect(pureRow).toBeVisible();
 });
 
 test("fullscreen exposes pause/resume and clearing notes persists without changing values", async ({

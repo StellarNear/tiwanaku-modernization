@@ -208,6 +208,110 @@ test("legacy preview/import/filter/edit/export/delete retains raw data and repor
   await expect(page.locator(".history-summary")).toContainText("1 results");
 });
 
+test("All board combines pure and assisted history and times while preserving filters and Uber labels", async ({
+  page,
+  request,
+}) => {
+  const bootstrap = bootstrapSchema.parse(
+    await (await request.get("/api/v1/bootstrap")).json(),
+  );
+  const saved = settingsSnapshotSchema.parse(
+    await (await request.get("/api/v1/settings")).json(),
+  );
+  const headers = {
+    Origin: "http://localhost:18093",
+    "X-Tiwanaku-Token": bootstrap.requestToken,
+  };
+  const entries = [
+    { mapSize: "15x10", elapsedMillis: 846_000, assisted: false },
+    { mapSize: "15x10", elapsedMillis: 3_000, assisted: true },
+    { mapSize: "15x10", elapsedMillis: null, assisted: false },
+    { mapSize: "3x3", elapsedMillis: 7_000, assisted: true },
+  ].map((entry) => ({
+    ...entry,
+    recordId: crypto.randomUUID(),
+    playerTag: "MIX",
+    scoringVersion: "unrecorded-v0",
+  }));
+  const payload = JSON.stringify({
+    settings: saved.settings,
+    entries: [
+      ...entries,
+      { ...entries[0], recordId: crypto.randomUUID(), playerTag: "OTH" },
+    ],
+  });
+  const source = JSON.stringify({
+    schemaVersion: 1,
+    checksum: createHash("sha256").update(payload).digest("hex"),
+    payload,
+  });
+  const preview = previewSchema.parse(
+    await (
+      await request.post("/api/v1/data/preview", {
+        headers,
+        data: { source, format: "logical" },
+      })
+    ).json(),
+  );
+  expect(
+    (
+      await request.post("/api/v1/data/import", {
+        headers,
+        data: {
+          source,
+          format: "logical",
+          fingerprint: preview.fingerprint,
+          confirmed: true,
+        },
+      })
+    ).ok(),
+  ).toBe(true);
+
+  await page.goto("/history");
+  const fame = page.getByRole("button", { name: "Hall of Fame", exact: true });
+  const all = page.getByRole("button", { name: "All board", exact: true });
+  await expect(fame).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".leaderboard-tabs button")).toHaveText([
+    "Hall of Fame",
+    "Hall of Shame",
+    "All board",
+  ]);
+  await page.getByLabel("Player filter", { exact: true }).selectOption("MIX");
+  await page.getByLabel("Board filter", { exact: true }).selectOption("15x10");
+  const summary = page.getByLabel("History summary");
+  await expect(summary).toContainText("2 results");
+  await expect(summary).toContainText("14 min 6 s");
+  await expect(page.locator(".history-table tbody tr")).toHaveCount(2);
+  await expect(page.locator(".history-table tbody tr").first()).toContainText(
+    "Uber · 15 × 10",
+  );
+  await page
+    .getByRole("button", { name: "Hall of Shame", exact: true })
+    .click();
+  await expect(summary).toContainText("1 results");
+  await expect(summary).toContainText("3 s");
+  await all.click();
+  await expect(all).toHaveAttribute("aria-pressed", "true");
+  await expect(summary).toContainText("3 results");
+  await expect(summary).toContainText("14 min 9 s");
+  await expect(page.locator(".history-table tbody tr")).toHaveCount(3);
+  await expect(page.getByLabel("Player filter", { exact: true })).toHaveValue(
+    "MIX",
+  );
+  await expect(page.getByLabel("Board filter", { exact: true })).toHaveValue(
+    "15x10",
+  );
+  await page.getByLabel("Board filter", { exact: true }).selectOption("");
+  await expect(summary).toContainText("4 results");
+  await expect(summary).toContainText("14 min 16 s");
+  await fame.click();
+  await expect(summary).toContainText("2 results");
+  await all.click();
+  await page.reload();
+  await expect(fame).toHaveAttribute("aria-pressed", "true");
+  await expect(all).toHaveAttribute("aria-pressed", "false");
+});
+
 test("difficulty filtering composes with board/player filters and labels legacy TITAN without merging it", async ({
   page,
   request,

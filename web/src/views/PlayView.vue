@@ -55,7 +55,7 @@ const presetNames: Record<string, string> = {
   "5x5": "Compact",
   "7x5": "Medium",
   "9x5": "Large",
-  "15x10": "Huge",
+  "15x10": "Uber",
   "20x12": "Titan",
 };
 const boardName = computed(() => {
