@@ -35,7 +35,7 @@ class StoreBackupsTest {
         StoreBackups.migrate(Flyway.configure().dataSource(source).load(), temporary);
         Path backup;
         try (var files = Files.list(temporary.resolve("backups"))) {
-            backup = files.filter(path -> path.getFileName().toString().startsWith("auto-v1-to-v5")).findFirst().orElseThrow();
+            backup = files.filter(path -> path.getFileName().toString().startsWith("auto-v1-to-v7")).findFirst().orElseThrow();
         }
         try (var files = Files.list(temporary.resolve("backups"))) {
             assertEquals(5, files.filter(path -> path.getFileName().toString().startsWith("auto-")).count());
@@ -54,7 +54,7 @@ class StoreBackupsTest {
             assertTrue(rows.next()); assertEquals(1, rows.getInt(1));
         }
         StoreBackups.migrate(Flyway.configure().dataSource(old).load(), restored);
-        assertEquals("5", Flyway.configure().dataSource(old).load().info().current().getVersion().toString());
+        assertEquals("7", Flyway.configure().dataSource(old).load().info().current().getVersion().toString());
         try (var connection = old.getConnection(); var statement = connection.createStatement();
              var rows = statement.executeQuery("SELECT * FROM history_entries WHERE record_id='old-result'")) {
             assertTrue(rows.next());
@@ -92,8 +92,8 @@ class StoreBackupsTest {
         Files.writeString(migrations.resolve("V2__failing.sql"), "CREATE TABLE partial_marker(id INT); INSERT INTO missing_table VALUES(1);");
         var broken = Flyway.configure().dataSource(source).locations("classpath:db/migration", "filesystem:" + migrations)
                 .ignoreMigrationPatterns("*:missing").load();
-        // Use a unique later migration so the released V2-V5 are not replaced.
-        Files.move(migrations.resolve("V2__failing.sql"), migrations.resolve("V6__failing.sql"));
+        // Use a unique later migration so the released V2-V7 are not replaced.
+        Files.move(migrations.resolve("V2__failing.sql"), migrations.resolve("V8__failing.sql"));
         assertThrows(IllegalStateException.class, () -> StoreBackups.migrate(broken, temporary));
         assertTrue(Files.exists(temporary.resolve("upgrade-incomplete.txt")));
         try (var connection = source.getConnection(); var statement = connection.createStatement();

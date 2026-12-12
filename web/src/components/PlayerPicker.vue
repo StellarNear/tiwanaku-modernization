@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { useI18n } from "vue-i18n";
 import { playerTagPattern } from "../dataApi";
 
 const props = defineProps<{
@@ -9,6 +10,7 @@ const props = defineProps<{
   label?: string;
 }>();
 const emit = defineEmits<{ pick: [tag: string] }>();
+const { t } = useI18n();
 const NEW = "__new__";
 const adding = ref(false);
 const draft = ref("");
@@ -38,25 +40,27 @@ function confirmNew() {
 <template>
   <span class="player-picker">
     <select
-      :aria-label="label ?? 'Player'"
+      :aria-label="label ?? t('common.player')"
       :value="adding ? NEW : current.toUpperCase()"
       :disabled="disabled"
       @change="change"
     >
-      <option value="">N/A</option>
+      <option value="">{{ t("common.na") }}</option>
       <option v-for="tag in options" :key="tag" :value="tag">{{ tag }}</option>
-      <option :value="NEW">+ Add new player…</option>
+      <option :value="NEW">{{ t("picker.addNew") }}</option>
     </select>
     <form v-if="adding" class="player-new" @submit.prevent="confirmNew">
       <input
         v-model="draft"
-        aria-label="New player tag"
+        :aria-label="t('picker.newTag')"
         maxlength="3"
         placeholder="ABC"
         autofocus
       />
-      <button :disabled="disabled || !draftValid">Add</button>
-      <button type="button" @click="adding = false">Cancel</button>
+      <button :disabled="disabled || !draftValid">{{ t("common.add") }}</button>
+      <button type="button" @click="adding = false">
+        {{ t("common.cancel") }}
+      </button>
     </form>
   </span>
 </template>

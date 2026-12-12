@@ -8,7 +8,7 @@ import {
 
 const integer = z.number().int().safe().nonnegative();
 export const settingsSchema = z.strictObject({
-  locale: z.enum(["en", "de"]),
+  locale: z.enum(["fr", "en", "de"]),
   theme: z.enum(["dark", "light", "high-contrast"]),
   reducedDetail: z.boolean(),
   showConflicts: z.boolean(),

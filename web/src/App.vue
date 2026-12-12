@@ -54,10 +54,7 @@ onUnmounted(() => {
   >
     <a class="skip-link" href="#content">{{ t("skip") }}</a>
     <header class="topbar">
-      <RouterLink
-        class="wordmark"
-        to="/setup"
-        aria-label="Tiwanaku / Local home"
+      <RouterLink class="wordmark" to="/setup" :aria-label="t('app.homeLabel')"
         >TIWANAKU<span> / LOCAL</span></RouterLink
       >
       <div class="connection" :class="{ offline: !game.connected }">
@@ -65,7 +62,7 @@ onUnmounted(() => {
         {{ t(game.connected ? "connected" : "disconnected") }}
       </div>
     </header>
-    <nav aria-label="Main navigation">
+    <nav :aria-label="t('app.mainNavigation')">
       <RouterLink
         v-for="name in ['setup', 'play', 'history', 'settings']"
         :key="name"
@@ -74,12 +71,11 @@ onUnmounted(() => {
       >
     </nav>
     <section class="intro">
-      <div class="eyebrow">A LANDSCAPE OF LOGIC</div>
-      <h1>Find the pattern.<br /><em>Shape the whole.</em></h1>
-      <p>
-        Place one of each number in every connected region.<br />Equal numbers
-        cannot share an edge; Sides + corners also forbids corner contact.
-      </p>
+      <div class="eyebrow">{{ t("app.eyebrow") }}</div>
+      <h1>
+        {{ t("app.titleLine1") }}<br /><em>{{ t("app.titleLine2") }}</em>
+      </h1>
+      <p>{{ t("app.introLine1") }}<br />{{ t("app.introLine2") }}</p>
     </section>
     <div class="server-status" aria-live="polite">
       <p v-if="data.error" class="error" role="alert">{{ data.error }}</p>
@@ -99,13 +95,13 @@ onUnmounted(() => {
         :disabled="game.pending"
         @click="game.resolvePending"
       >
-        Resolve pending action (retry same ID)
+        {{ t("app.resolvePending") }}
       </button>
     </div>
     <main id="content" tabindex="-1"><RouterView /></main>
     <footer>
-      <span>ALL MOVES ARE VALIDATED AND SAVED BY JAVA.</span
-      ><span>LOCAL JAVA REQUIRED.</span>
+      <span>{{ t("app.footerValidated") }}</span
+      ><span>{{ t("app.footerJava") }}</span>
     </footer>
   </div>
 </template>

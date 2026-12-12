@@ -236,8 +236,9 @@ test("incompatible API versions explicitly block generation", async ({
   });
   await page.goto("/setup");
   await expect(page.getByRole("alert")).toContainText("incompatible");
+  // Saved settings cannot be read from an incompatible server, so the UI keeps its French default.
   await expect(
-    page.getByRole("button", { name: "GENERATE PUZZLE", exact: true }),
+    page.getByRole("button", { name: "CRÉER LA GRILLE", exact: true }),
   ).toBeDisabled();
 });
 

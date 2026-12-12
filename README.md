@@ -55,6 +55,47 @@ launch-game.cmd --console
 Type `quit` and press Enter; closing standard input also stops console mode.
 Only one Tiwanaku process may use a data directory at a time.
 
+## Windows executable (Tiwanaku.exe)
+
+To produce a single portable file for players who have nothing installed (no
+Java, no Node.js), run from the repository root:
+
+```cmd
+build-exe.cmd
+```
+
+It runs `build-fast.cmd`, packages the JAR with its own Java runtime using
+`jpackage` (from your JDK 25), then wraps everything into `dist\Tiwanaku.exe`
+(about 70 MB) with the C# launcher in `packaging\windows`, compiled by the
+`csc.exe` that ships with Windows' .NET Framework 4. Use
+`build-exe.cmd --skip-build` to reuse an existing `server\target\tiwanaku.jar`.
+
+Copy `dist\Tiwanaku.exe` anywhere and double-click it. A console window opens
+and the game opens in the default browser; close that window to quit. The first
+launch of each new build extracts the game to `%LOCALAPPDATA%\Tiwanaku` (a few
+seconds); older extracted versions are removed automatically. Launching it
+again while the game is running only reopens the browser. Saves remain in
+`%USERPROFILE%\.tiwanaku`, shared with `launch-game.cmd`. The game uses port
+8080, which must be free.
+
+The executable is not code-signed, so Windows SmartScreen may show "Windows
+protected your PC" on first launch: choose **More info**, then **Run anyway**.
+
+## Language
+
+The interface is in French by default; English can be chosen in **Paramètres**
+(Settings) — the Deutsch option is only partially translated and falls back to
+English. Existing installations switch to French once when
+upgrading; the choice is then kept. Error messages from the Java server follow
+the selected language (French or English). In French, the difficulty levels are
+named **Facile**, **Normal**, **Difficile**, **Expert** and **Légendaire**
+(Easy, Medium, Hard, Extreme and Godlike).
+
+The choices made on the new-puzzle page (board, tiles, maximum region,
+difficulty, player) are saved automatically and become the defaults the next
+time the page opens; they are the same values as the defaults in **Paramètres**.
+A new installation starts with **Moyen · 7 × 5** and **Normal** difficulty.
+
 ## Local data and logs
 
 By default, game data and diagnostic logs are stored under

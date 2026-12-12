@@ -7,6 +7,35 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { finished } from "node:stream/promises";
 
+/** The app defaults to French; the end-to-end suite asserts the English reference texts. */
+async function useEnglish(port: number) {
+  const origin = `http://localhost:${port}`;
+  const { requestToken } = (await (
+    await fetch(`${origin}/api/v1/bootstrap`)
+  ).json()) as { requestToken: string };
+  const current = (await (await fetch(`${origin}/api/v1/settings`)).json()) as {
+    revision: number;
+    settings: { locale: string };
+  };
+  if (current.settings.locale === "en") return;
+  const response = await fetch(`${origin}/api/v1/settings`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: origin,
+      "X-Tiwanaku-Token": requestToken,
+    },
+    body: JSON.stringify({
+      revision: current.revision,
+      settings: { ...current.settings, locale: "en" },
+    }),
+  });
+  if (!response.ok)
+    throw new Error(
+      `Could not switch the test server to English: ${response.status}`,
+    );
+}
+
 export async function launchServer(
   port: number,
   directory: string,
@@ -74,6 +103,7 @@ export async function launchServer(
           { signal: AbortSignal.timeout(1_000) },
         );
         if (response.ok) {
+          await useEnglish(port);
           ready = true;
           return stop;
         }

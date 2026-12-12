@@ -402,8 +402,8 @@ test("difficulty filtering composes with board/player filters and labels legacy 
     .selectOption("HARD");
   await expect(page.locator(".history-summary")).toContainText("1 results");
   await expect(page.locator(".history-summary")).toContainText("2 s");
-  await expect(page.locator(".history-table tbody")).toContainText("HARD");
-  await expect(page.locator(".history-table tbody")).not.toContainText("EASY");
+  await expect(page.locator(".history-table tbody")).toContainText("Hard");
+  await expect(page.locator(".history-table tbody")).not.toContainText("Easy");
   // Narrowing difficulty must not remove the other board options.
   await expect(
     page

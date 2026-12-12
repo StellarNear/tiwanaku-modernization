@@ -8,6 +8,7 @@ import {
   useId,
   watch,
 } from "vue";
+import { useI18n } from "vue-i18n";
 import type { AttemptSnapshot } from "../api";
 import { biomes, polygonTerrainGeometry, terrainGeometry } from "../terrain";
 
@@ -24,6 +25,7 @@ const emit = defineEmits<{
   focusCell: [index: number];
   note: [index: number, direction: 1 | -1];
 }>();
+const { t } = useI18n();
 const id = useId().replace(/:/g, "");
 const viewport = ref<HTMLDivElement>();
 const board = ref<HTMLDivElement>();
@@ -169,10 +171,29 @@ function wheel(index: number, event: WheelEvent) {
 function label(index: number) {
   const current = props.attempt;
   const notes = props.wheelNotes?.[index] ?? "";
-  const position = current.cellPolygons
-    ? `Tile ${index + 1}`
-    : `Row ${Math.floor(index / current.columns) + 1}, column ${(index % current.columns) + 1}`;
-  return `${position}, region ${current.regionIds[index] + 1}, ${current.progress.hintedCells.includes(index) ? "fixed hint" : current.givens[index] ? "given" : "editable"}, ${current.values[index] ? `value ${current.values[index]}` : "empty"}${notes ? `, notes ${notes}` : ""}${current.progress.conflicts.includes(index) ? ", conflict" : ""}${current.progress.obviousCell === index ? ", obvious" : ""}`;
+  const parts = [
+    current.cellPolygons
+      ? t("board.cellTile", { number: index + 1 })
+      : t("board.cellRowColumn", {
+          row: Math.floor(index / current.columns) + 1,
+          column: (index % current.columns) + 1,
+        }),
+    t("board.cellRegion", { number: current.regionIds[index] + 1 }),
+    current.progress.hintedCells.includes(index)
+      ? t("board.cellFixedHint")
+      : current.givens[index]
+        ? t("board.cellGiven")
+        : t("board.cellEditable"),
+    current.values[index]
+      ? t("board.cellValue", { value: current.values[index] })
+      : t("board.cellEmpty"),
+  ];
+  if (notes) parts.push(t("board.cellNotes", { notes }));
+  if (current.progress.conflicts.includes(index))
+    parts.push(t("board.cellConflict"));
+  if (current.progress.obviousCell === index)
+    parts.push(t("board.cellObvious"));
+  return parts.join(", ");
 }
 async function focus(index: number) {
   await nextTick();
@@ -190,12 +211,12 @@ async function toggleFullscreen() {
       return;
     }
     if (!sheet.value?.requestFullscreen)
-      throw new Error("Fullscreen is not supported by this browser.");
+      throw new Error(t("board.fullscreenUnsupported"));
     fitted.value = true;
     await sheet.value.requestFullscreen();
   } catch (error) {
     fullscreenError.value =
-      error instanceof Error ? error.message : "Could not enter fullscreen.";
+      error instanceof Error ? error.message : t("board.fullscreenFailed");
   }
 }
 function zoom(delta: number) {
@@ -221,12 +242,12 @@ defineExpose({ focus, selectedBiome });
     class="atlas-sheet"
     :class="{ 'map-fullscreen': fullscreen }"
   >
-    <div class="viewport-controls" aria-label="Board viewport controls">
+    <div class="viewport-controls" :aria-label="t('board.viewportControls')">
       <button
         v-if="!fullscreen"
         class="zoom-control"
         :disabled="!fitted && size <= 36"
-        aria-label="Zoom out board"
+        :aria-label="t('board.zoomOut')"
         @click="zoom(-8)"
       >
         −
@@ -235,7 +256,7 @@ defineExpose({ focus, selectedBiome });
         v-if="!fullscreen"
         class="zoom-control"
         :disabled="!fitted && size >= 72"
-        aria-label="Zoom in board"
+        :aria-label="t('board.zoomIn')"
         @click="zoom(8)"
       >
         +
@@ -245,10 +266,10 @@ defineExpose({ focus, selectedBiome });
         :aria-pressed="fitted"
         @click="fitted = !fitted"
       >
-        {{ fitted ? "Readable size" : "Fit overview" }}
+        {{ fitted ? t("board.readableSize") : t("board.fitOverview") }}
       </button>
       <button :aria-pressed="fullscreen" @click="toggleFullscreen">
-        {{ fullscreen ? "Exit fullscreen" : "Fullscreen map" }}
+        {{ fullscreen ? t("board.exitFullscreen") : t("board.fullscreenMap") }}
       </button>
       <slot name="actions" :fullscreen="fullscreen" />
       <div class="board-hud"><slot name="hud" /></div>
@@ -258,17 +279,13 @@ defineExpose({ focus, selectedBiome });
       {{ fullscreenError }}
     </p>
     <p class="viewport-guidance">
-      {{
-        fitted
-          ? "Overview: cells may be small. Use the zoom controls for a closer view."
-          : "Readable cells. Scroll the board in either direction; arrows move selection."
-      }}
+      {{ fitted ? t("board.overviewGuidance") : t("board.readableGuidance") }}
     </p>
     <div
       ref="viewport"
       class="board-viewport"
       tabindex="0"
-      aria-label="Scrollable puzzle viewport"
+      :aria-label="t('board.scrollableViewport')"
     >
       <div
         ref="board"
@@ -295,7 +312,7 @@ defineExpose({ focus, selectedBiome });
         :aria-rowcount="polygonGeometry ? undefined : attempt.rows"
         :aria-colcount="polygonGeometry ? undefined : attempt.columns"
         :aria-label="
-          polygonGeometry ? 'Tiwanaku tile board' : 'Tiwanaku number grid'
+          polygonGeometry ? t('board.tileBoard') : t('board.numberGrid')
         "
       >
         <svg
@@ -597,13 +614,12 @@ defineExpose({ focus, selectedBiome });
     </div>
     <p class="atlas-legend">
       <span v-for="biome in biomes" :key="biome.name"
-        ><i :style="{ background: biome.color }"></i>{{ biome.name }}</span
+        ><i :style="{ background: biome.color }"></i
+        >{{ t(`biome.${biome.name}`) }}</span
       >
     </p>
     <p class="atlas-caption">
-      Outlines trace each connected region. Red rings mark starting clues; blue
-      rings mark fixed hints; a green frame marks an obvious cell. Terrain is
-      decorative and never changes the rules.
+      {{ t("board.caption") }}
     </p>
   </div>
 </template>

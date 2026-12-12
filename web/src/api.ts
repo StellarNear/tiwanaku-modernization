@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { currentLocale, t } from "./i18n";
 
 const integer = z.number().int().safe().nonnegative();
 export const difficulties = [
@@ -318,7 +319,7 @@ export async function readResponse<T>(
 ): Promise<T> {
   if (!response.ok) {
     const body = await response.text();
-    let detail = `Local server returned HTTP ${response.status}`;
+    let detail = t("store.httpError", { status: response.status });
     if (response.headers.get("Content-Type")?.includes("json")) {
       const problem: unknown = JSON.parse(body);
       if (
@@ -339,22 +340,27 @@ export async function readResponse<T>(
     payload = await response.json();
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
-    throw new ContractError(
-      "The local server returned invalid JSON. Edits are paused.",
-    );
+    throw new ContractError(t("store.invalidJson"));
   }
   const parsed = schema.safeParse(payload);
   if (!parsed.success) {
-    throw new ContractError(
-      "The local server response is incompatible with UI v1. Restart with matching UI/server versions.",
-    );
+    throw new ContractError(t("store.incompatible"));
   }
   return parsed.data;
 }
 
+/** Lets the Java server translate its user-facing messages. */
+function languageHeader(headers: Headers) {
+  headers.set("Accept-Language", currentLocale());
+  return headers;
+}
+
 export async function loadBootstrap() {
   return readResponse(
-    await fetch("/api/v1/bootstrap", { signal: AbortSignal.timeout(10_000) }),
+    await fetch("/api/v1/bootstrap", {
+      headers: languageHeader(new Headers()),
+      signal: AbortSignal.timeout(10_000),
+    }),
     bootstrapSchema,
   );
 }
@@ -365,7 +371,7 @@ export async function request<T>(
   schema: z.ZodType<T>,
   init: RequestInit = {},
 ): Promise<T> {
-  const headers = new Headers(init.headers);
+  const headers = languageHeader(new Headers(init.headers));
   headers.set("Content-Type", "application/json");
   headers.set("X-Tiwanaku-Token", bootstrap.requestToken);
   return readResponse(

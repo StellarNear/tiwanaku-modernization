@@ -591,7 +591,7 @@ public final class AttemptService {
                 progress.legacyAccuracy(), progress.directValueEntryUsed, progress.reveals,
                 progress.continuousConflictsUsed, progress.showConflicts,
                 !progress.undo.isEmpty(), !progress.redo.isEmpty(), progress.checkpoint != null,
-                progress.conflicts, progress.candidates, progress.helpMessage, progress.timingSequence,
+                progress.conflicts, progress.candidates, UserMessages.localize(progress.helpMessage), progress.timingSequence,
                 progress.assisted, java.util.stream.IntStream.range(0, progress.hintValues.length)
                         .filter(cell -> progress.hintValues[cell] != 0).toArray(), progress.obviousCell);
     }

@@ -10,6 +10,7 @@ import {
   jobSchema,
   resultSchema,
 } from "../src/api";
+import { settingsSnapshotSchema } from "../src/dataApi";
 
 async function dismissBusted(page: Page, text: string) {
   const dialog = page.getByRole("dialog", { name: "Busted!" });
@@ -230,7 +231,7 @@ test("left/right board clicks cycle values and count clicks in the HUD", async (
 
   await expect(page.getByLabel("Total clicks")).toHaveText("0");
   await expect(page.locator(".hud")).toContainText("3 × 3");
-  await expect(page.locator(".hud")).toContainText("EASY · max 5");
+  await expect(page.locator(".hud")).toContainText("Easy · max 5");
   await expect(page.getByText("Click accuracy", { exact: false })).toHaveCount(
     0,
   );
@@ -1026,29 +1027,60 @@ test("touch taps cycle values to complete a real Java puzzle", async ({
 
 test("hexagon boards are generated from setup and played with left/right clicks", async ({
   page,
+  request,
 }) => {
-  await page.goto("/setup");
-  await page
-    .getByRole("combobox", { name: "BOARD", exact: true })
-    .selectOption("4x4");
-  await page
-    .getByRole("combobox", { name: "TILES", exact: true })
-    .selectOption("HEXAGON");
-  await page.getByRole("button", { name: /generate/i }).click();
-  await expect(page.locator(".poly-cell")).toHaveCount(16, { timeout: 30000 });
-  await expect(page.locator(".cell")).toHaveCount(0);
-  await expect(page.locator(".hud")).toContainText("4 × 4 · Hexagons");
-  const open = page.locator(".poly-cell:not(.given)").first();
-  const labels = page.locator(".poly-label .cell-value");
-  const before = await labels.count();
-  await open.click();
-  await expect(open).toHaveClass(/selected/);
-  await expect(page.locator(".selected-region-boundary")).toBeVisible();
-  await expect(labels).toHaveCount(before + 1);
-  await expect(page.getByLabel("Total clicks")).toHaveText("1");
-  await open.click({ button: "right" });
-  await expect(labels).toHaveCount(before);
-  await expect(page.getByLabel("Total clicks")).toHaveText("2");
+  const original = settingsSnapshotSchema.parse(
+    await (await request.get("/api/v1/settings")).json(),
+  );
+  try {
+    await page.goto("/setup");
+    await page
+      .getByRole("combobox", { name: "BOARD", exact: true })
+      .selectOption("4x4");
+    await page
+      .getByRole("combobox", { name: "TILES", exact: true })
+      .selectOption("HEXAGON");
+    await page.getByRole("button", { name: /generate/i }).click();
+    await expect(page.locator(".poly-cell")).toHaveCount(16, {
+      timeout: 30000,
+    });
+    await expect(page.locator(".cell")).toHaveCount(0);
+    await expect(page.locator(".hud")).toContainText("4 × 4 · Hexagons");
+    const open = page.locator(".poly-cell:not(.given)").first();
+    const labels = page.locator(".poly-label .cell-value");
+    const before = await labels.count();
+    await open.click();
+    await expect(open).toHaveClass(/selected/);
+    await expect(page.locator(".selected-region-boundary")).toBeVisible();
+    await expect(labels).toHaveCount(before + 1);
+    await expect(page.getByLabel("Total clicks")).toHaveText("1");
+    await open.click({ button: "right" });
+    await expect(labels).toHaveCount(before);
+    await expect(page.getByLabel("Total clicks")).toHaveText("2");
+    // Setup choices are remembered as the defaults for the next visit.
+    await page.goto("/setup");
+    await page.reload();
+    await expect(
+      page.getByRole("combobox", { name: "BOARD", exact: true }),
+    ).toHaveValue("4x4");
+    await expect(
+      page.getByRole("combobox", { name: "TILES", exact: true }),
+    ).toHaveValue("HEXAGON");
+  } finally {
+    const latest = settingsSnapshotSchema.parse(
+      await (await request.get("/api/v1/settings")).json(),
+    );
+    const bootstrap = bootstrapSchema.parse(
+      await (await request.get("/api/v1/bootstrap")).json(),
+    );
+    await request.post("/api/v1/settings", {
+      headers: {
+        Origin: "http://localhost:18093",
+        "X-Tiwanaku-Token": bootstrap.requestToken,
+      },
+      data: { revision: latest.revision, settings: original.settings },
+    });
+  }
 });
 
 test("a won hexagon game is recorded with its tile shape on the leaderboard", async ({

@@ -1,5 +1,6 @@
 import { computed, ref, watch } from "vue";
 import { defineStore } from "pinia";
+import { t } from "../i18n";
 import {
   attemptSchema,
   commandSchema,
@@ -77,8 +78,7 @@ export const useGameStore = defineStore("game", () => {
     const values = Array.from({ length: cells }, (_, cell) => notes[cell] ?? 0);
     const queued = (notesWrite ?? Promise.resolve(true)).then(async () => {
       if (!bootstrap.value || !connected.value) {
-        errorMessage.value =
-          "Could not save scratch notes: reconnect and retry.";
+        errorMessage.value = t("store.notesSaveFailed");
         return false;
       }
       try {
@@ -150,18 +150,18 @@ export const useGameStore = defineStore("game", () => {
     } catch (error) {
       errorMessage.value =
         error instanceof Error
-          ? `Could not clear notes: ${error.message}`
-          : "Could not clear notes in browser storage.";
+          ? t("store.notesClearFailedWith", { message: error.message })
+          : t("store.notesClearFailed");
     }
   }
   const job = ref<GenerationJob>();
   const selectedCell = ref<number>();
   const preset = ref("7x5");
   const maxRegionSize = ref(5);
-  const difficulty = ref("EASY");
+  const difficulty = ref("MEDIUM");
   const shape = ref<TileShape>("SQUARE");
   const playerTag = ref("");
-  const statusMessage = ref("Connect to the local game server.");
+  const statusMessage = ref(t("store.connectPrompt"));
   const errorMessage = ref("");
   const connected = ref(false);
   const connecting = ref(false);
@@ -250,7 +250,7 @@ export const useGameStore = defineStore("game", () => {
     sessionStorage.removeItem(uncertainKey);
   }
   async function mutate(path: string, body: string) {
-    if (!bootstrap.value) throw new Error("Connect to the local server first.");
+    if (!bootstrap.value) throw new Error(t("store.connectFirst"));
     uncertain = { path, body };
     sessionStorage.setItem(uncertainKey, JSON.stringify(uncertain));
     try {
@@ -274,9 +274,7 @@ export const useGameStore = defineStore("game", () => {
 
   function report(error: unknown) {
     errorMessage.value =
-      error instanceof Error
-        ? error.message
-        : "Unexpected local application error.";
+      error instanceof Error ? error.message : t("store.unexpected");
     if (
       error instanceof TypeError ||
       error instanceof DOMException ||
@@ -285,13 +283,12 @@ export const useGameStore = defineStore("game", () => {
     ) {
       connected.value = false;
       stopClock();
-      statusMessage.value =
-        "Edits are paused. Reconnect to restore the authoritative saved game.";
+      statusMessage.value = t("store.editsPaused");
     }
   }
 
   async function loadAttempt(id: string) {
-    if (!bootstrap.value) throw new Error("Connect to the local server first.");
+    if (!bootstrap.value) throw new Error(t("store.connectFirst"));
     return request(
       bootstrap.value,
       `/api/v1/attempts/${id}?editorSessionId=${encodeURIComponent(editorSessionId)}`,
@@ -320,9 +317,7 @@ export const useGameStore = defineStore("game", () => {
           typeof parsed.path !== "string" ||
           typeof parsed.body !== "string"
         ) {
-          throw new ContractError(
-            "The pending action metadata is invalid; keep it for diagnosis.",
-          );
+          throw new ContractError(t("store.pendingMetadataInvalid"));
         }
         const payload: unknown = JSON.parse(parsed.body);
         const match = /^\/api\/v1\/attempts\/([a-f0-9-]{36})\/commands$/.exec(
@@ -357,9 +352,7 @@ export const useGameStore = defineStore("game", () => {
           uncertain = { path: parsed.path, body: parsed.body };
           outcomeUnknown.value = true;
         } else {
-          throw new ContractError(
-            "The pending action path is invalid; keep it for diagnosis.",
-          );
+          throw new ContractError(t("store.pendingPathInvalid"));
         }
       }
       const savedId = sessionStorage.getItem(attemptKey);
@@ -370,8 +363,7 @@ export const useGameStore = defineStore("game", () => {
         } catch (error) {
           if (!(error instanceof HttpError) || error.status !== 404)
             throw error;
-          errorMessage.value =
-            "The saved game is not in this Java data directory. Restore its original directory or generate a new puzzle; no data was deleted.";
+          errorMessage.value = t("store.savedGameMissing");
         }
       }
       if (currentEpoch !== epoch) return;
@@ -396,15 +388,12 @@ export const useGameStore = defineStore("game", () => {
       if (snapshot) adopt(snapshot, true);
       else attempt.value = undefined;
       statusMessage.value = snapshot
-        ? "Saved game restored from the local server."
-        : "Connected. Start a puzzle to play.";
-      if (outcomeUnknown.value)
-        statusMessage.value =
-          "An action's outcome is unknown. Resolve it before editing.";
+        ? t("store.restored")
+        : t("store.connectedStart");
+      if (outcomeUnknown.value) statusMessage.value = t("store.outcomeUnknown");
     } catch (error) {
       report(error);
-      statusMessage.value =
-        "Could not reconnect. Saved data was kept; retry when the server is ready.";
+      statusMessage.value = t("store.reconnectFailed");
     } finally {
       connecting.value = false;
     }
@@ -422,8 +411,7 @@ export const useGameStore = defineStore("game", () => {
       if (instance.processInstanceId !== bootstrap.value?.processInstanceId) {
         connected.value = false;
         stopClock();
-        statusMessage.value =
-          "The Java server restarted. Reconnect before editing.";
+        statusMessage.value = t("store.serverRestarted");
         return;
       }
       if (!current) return;
@@ -472,7 +460,7 @@ export const useGameStore = defineStore("game", () => {
         },
       );
       while (["QUEUED", "CANCELLING"].includes(job.value.status)) {
-        statusMessage.value = "Building and certifying a puzzle in Java...";
+        statusMessage.value = t("store.generating");
         await new Promise((resolve) => setTimeout(resolve, 250));
         job.value = await request(
           bootstrap.value,
@@ -481,14 +469,16 @@ export const useGameStore = defineStore("game", () => {
         );
       }
       if (job.value.status === "CANCELLED") {
-        statusMessage.value =
-          "Generation cancelled. Your current game is unchanged.";
+        statusMessage.value = t("store.generationCancelled");
         return false;
       }
       if (job.value.status !== "GENERATED") {
         throw new Error(
           job.value.error ??
-            `Generation ended: ${job.value.status} (${job.value.termination})`,
+            t("store.generationEnded", {
+              status: job.value.status,
+              termination: job.value.termination,
+            }),
         );
       }
       const created = await mutate(
@@ -503,14 +493,11 @@ export const useGameStore = defineStore("game", () => {
       adopt(created, true);
       sessionStorage.setItem(attemptKey, created.attemptId);
       selectedCell.value = undefined;
-      statusMessage.value =
-        "Puzzle saved. Left-click a cell to increase, right-click to decrease.";
+      statusMessage.value = t("store.puzzleSaved");
       return true;
     } catch (error) {
       report(error);
-      if (connected.value)
-        statusMessage.value =
-          "Generation failed. Your previous game is unchanged.";
+      if (connected.value) statusMessage.value = t("store.generationFailed");
       return false;
     } finally {
       pending.value = false;
@@ -651,14 +638,14 @@ export const useGameStore = defineStore("game", () => {
         adopt(snapshot, true);
         statusMessage.value =
           snapshot.status === "COMPLETED"
-            ? "Puzzle complete. Your result has been saved."
+            ? t("store.completed")
             : type === "TAKEOVER"
-              ? "This tab now controls the saved game."
+              ? t("store.tookControl")
               : type === "PAUSE"
-                ? "Game paused. Paused and closed time is not counted."
+                ? t("store.paused")
                 : type === "RESUME"
-                  ? "Game resumed."
-                  : "Move saved to the local server.";
+                  ? t("store.resumed")
+                  : t("store.moveSaved");
       }
     } catch (error) {
       report(error);
@@ -666,8 +653,8 @@ export const useGameStore = defineStore("game", () => {
         try {
           adopt(await loadAttempt(current.attemptId), true);
           statusMessage.value = ownsEditor.value
-            ? "Saved game refreshed. Review it and retry your move."
-            : "Another tab controls this game. Take control before editing.";
+            ? t("store.refreshed")
+            : t("store.otherTab");
         } catch (refreshError) {
           report(refreshError);
         }
@@ -727,8 +714,7 @@ export const useGameStore = defineStore("game", () => {
       sessionStorage.setItem(attemptKey, snapshot.attemptId);
       adopt(snapshot, true);
       pauseRequested.value = snapshot.status === "PLAYING";
-      statusMessage.value =
-        "Pending action resolved against the Java database.";
+      statusMessage.value = t("store.pendingResolved");
     } catch (error) {
       report(error);
       if (error instanceof HttpError && error.status === 409 && attempt.value) {
@@ -769,8 +755,7 @@ export const useGameStore = defineStore("game", () => {
       selectedCell.value = undefined;
       pauseRequested.value = false;
       playVisible.value = true;
-      statusMessage.value =
-        "Restarted as a new replay attempt. Original history is unchanged.";
+      statusMessage.value = t("store.restarted");
     } catch (error) {
       report(error);
     } finally {
@@ -824,7 +809,7 @@ export const useGameStore = defineStore("game", () => {
       );
       playerTag.value = tag;
       attempt.value.playerTag = tag;
-      statusMessage.value = "Manual save updated.";
+      statusMessage.value = t("store.manualSaved");
       return true;
     } catch (error) {
       report(error);
@@ -858,7 +843,7 @@ export const useGameStore = defineStore("game", () => {
       selectedCell.value = undefined;
       pauseRequested.value = false;
       adopt(snapshot, true);
-      statusMessage.value = "Saved game loaded. Resume to play.";
+      statusMessage.value = t("store.loaded");
       return true;
     } catch (error) {
       report(error);
@@ -875,7 +860,7 @@ export const useGameStore = defineStore("game", () => {
     sessionStorage.removeItem(attemptKey);
     attempt.value = undefined;
     selectedCell.value = undefined;
-    statusMessage.value = "Current game removed.";
+    statusMessage.value = t("store.currentRemoved");
   }
 
   return {

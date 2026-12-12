@@ -4,10 +4,13 @@ import { computed, ref, watch } from "vue";
 import { useGameStore } from "../stores/game";
 import { useDataStore } from "../stores/data";
 import { difficulties, tileShapes, savedGamesSchema } from "../api";
-import { contactRuleDescription, shapeLabels } from "../shapes";
+import { contactRuleDescription, shapeLabel } from "../shapes";
+import { useI18n } from "vue-i18n";
+import { difficultyLabel, presetSizes, boardSizeLabel } from "../i18n";
 import PlayerPicker from "../components/PlayerPicker.vue";
-import { dataRequest, loadPlayers } from "../dataApi";
+import { dataRequest, loadPlayers, settingsSchema } from "../dataApi";
 const game = useGameStore();
+const { t, locale } = useI18n();
 const router = useRouter();
 const data = useDataStore();
 const players = ref<string[]>([]);
@@ -38,7 +41,9 @@ watch(
       ]);
     } catch (error) {
       savesError.value =
-        error instanceof Error ? error.message : "Could not load players.";
+        error instanceof Error
+          ? error.message
+          : t("setupView.loadPlayersFailed");
     }
   },
   { immediate: true },
@@ -51,7 +56,7 @@ async function showSaves() {
     saves.value = await dataRequest("/api/v1/saves", savedGamesSchema);
   } catch (error) {
     savesError.value =
-      error instanceof Error ? error.message : "Could not load saved games.";
+      error instanceof Error ? error.message : t("setupView.loadSavesFailed");
   } finally {
     savesBusy.value = false;
   }
@@ -60,7 +65,7 @@ async function openSave(id: string) {
   if (await game.loadSavedGame(id)) await router.push("/play");
 }
 async function deleteSave(id: string) {
-  if (!window.confirm("Delete this saved game? This cannot be undone.")) return;
+  if (!window.confirm(t("setupView.confirmDelete"))) return;
   savesBusy.value = true;
   savesError.value = "";
   const removed = saves.value.find((save) => save.id === id);
@@ -71,7 +76,7 @@ async function deleteSave(id: string) {
     if (removed?.current) game.forgetCurrent(removed.attemptId);
   } catch (error) {
     savesError.value =
-      error instanceof Error ? error.message : "Could not delete the save.";
+      error instanceof Error ? error.message : t("setupView.deleteSaveFailed");
   } finally {
     savesBusy.value = false;
   }
@@ -87,26 +92,47 @@ const generationBudgetSeconds = computed(() => {
 async function generate() {
   if (await game.startPuzzle(setupPlayer.value)) await router.push("/play");
 }
+// The last choices made here become the defaults the next time the page opens.
+watch(
+  () => [game.preset, game.maxRegionSize, game.difficulty, game.shape] as const,
+  ([preset, maxRegionSize, difficulty, shape]) => {
+    if (choicesLocked.value || !data.settings) return;
+    const parsed = settingsSchema
+      .pick({
+        preset: true,
+        maxRegionSize: true,
+        difficulty: true,
+        shape: true,
+      })
+      .safeParse({ preset, maxRegionSize, difficulty, shape });
+    if (parsed.success) void data.remember(parsed.data);
+  },
+);
+function pickPlayer(player: string) {
+  setupPlayer.value = player;
+  if (data.settings && /^[A-Za-z]{0,3}$/.test(player))
+    void data.remember({ playerTag: player.toUpperCase() });
+}
 </script>
 
 <template>
   <section class="setup-page" aria-labelledby="setup-title">
     <header class="setup-heading">
       <div>
-        <h2 id="setup-title">New puzzle</h2>
-        <p>Choose your player and map, then start exploring.</p>
+        <h2 id="setup-title">{{ t("setup") }}</h2>
+        <p>{{ t("setupView.subtitle") }}</p>
       </div>
-      <div class="setup-navigation" aria-label="Game shortcuts">
-        <RouterLink v-if="game.attempt" to="/play"
-          >Return to saved game</RouterLink
-        >
+      <div class="setup-navigation" :aria-label="t('setupView.shortcuts')">
+        <RouterLink v-if="game.attempt" to="/play">{{
+          t("setupView.returnToSaved")
+        }}</RouterLink>
         <button
           :disabled="!game.connected || game.pending"
           :aria-expanded="savesOpen"
           aria-controls="saved-games"
           @click="showSaves"
         >
-          Load game
+          {{ t("setupView.loadGame") }}
         </button>
       </div>
     </header>
@@ -117,26 +143,30 @@ async function generate() {
       aria-labelledby="saved-games-title"
     >
       <div class="saved-games-heading">
-        <h3 id="saved-games-title">Saved games</h3>
-        <button @click="savesOpen = false">Close</button>
+        <h3 id="saved-games-title">{{ t("setupView.savedGames") }}</h3>
+        <button @click="savesOpen = false">{{ t("common.close") }}</button>
       </div>
       <p v-if="savesError" class="error" role="alert">{{ savesError }}</p>
-      <p v-if="savesBusy" role="status">Loading saved games...</p>
-      <p v-else-if="!saves.length && !savesError">No saved games.</p>
+      <p v-if="savesBusy" role="status">{{ t("setupView.loadingSaves") }}</p>
+      <p v-else-if="!saves.length && !savesError">
+        {{ t("setupView.noSaves") }}
+      </p>
       <ul>
         <li v-for="save in saves" :key="save.id">
           <div>
             <strong>{{
-              save.current ? "Current (automatic)" : "Manual save"
+              save.current
+                ? t("setupView.currentAutomatic")
+                : t("setupView.manualSave")
             }}</strong>
             <p>
-              {{ save.playerTag || "N/A" }} ·
-              {{ new Date(save.savedAt).toLocaleString() }} ·
+              {{ save.playerTag || t("common.na") }} ·
+              {{ new Date(save.savedAt).toLocaleString(locale) }} ·
               {{ save.columns }} × {{ save.rows
               }}<template v-if="save.difficulty">
-                · {{ save.difficulty }}</template
+                · {{ difficultyLabel(save.difficulty) }}</template
               >
-              · {{ save.assisted ? "Assisted" : "Pure" }}
+              · {{ save.assisted ? t("common.assisted") : t("common.pure") }}
             </p>
           </div>
           <div class="save-actions">
@@ -144,13 +174,13 @@ async function generate() {
               :disabled="savesBusy || game.pending"
               @click="openSave(save.id)"
             >
-              Load
+              {{ t("common.load") }}
             </button>
             <button
               :disabled="savesBusy || game.pending"
               @click="deleteSave(save.id)"
             >
-              Delete
+              {{ t("common.delete") }}
             </button>
           </div>
         </li>
@@ -158,70 +188,36 @@ async function generate() {
     </section>
     <div class="setup-layout">
       <div class="setup-choices">
-        <h3>Map settings</h3>
+        <h3>{{ t("setupView.mapSettings") }}</h3>
         <div class="player-field">
-          <span class="field-label">PLAYER</span>
+          <span class="field-label">{{ t("setupView.playerField") }}</span>
           <PlayerPicker
             :current="setupPlayer"
             :players="players"
             :disabled="choicesLocked"
-            label="Player for new puzzle"
-            @pick="setupPlayer = $event"
+            :label="t('setupView.playerForNew')"
+            @pick="pickPlayer"
           />
         </div>
         <div class="board-field">
           <div class="board-heading">
-            <label for="board-preset">BOARD</label>
+            <label for="board-preset">{{ t("setupView.boardField") }}</label>
             <details class="generation-info">
               <summary
-                aria-label="How puzzle generation works"
-                title="How puzzle generation works"
+                :aria-label="t('setupView.howGeneration')"
+                :title="t('setupView.howGeneration')"
               >
                 i
               </summary>
               <div class="generation-explanation">
-                <strong>How your map is made</strong>
+                <strong>{{ t("setupView.howMapMade") }}</strong>
                 <ol>
-                  <li>
-                    Board size sets the number of tiles: Titan has 240. Squares
-                    use the displayed rows and columns; other tile shapes use
-                    the same total in a compact arrangement. Bigger maps give
-                    you more to solve, not automatically harder individual
-                    moves.
-                  </li>
-                  <li>
-                    A random seed is the generator's starting number. It guides
-                    its choices, so the same seed and settings can reproduce a
-                    map with the same generator version.
-                  </li>
-                  <li>
-                    The generator builds connected regions and a complete, valid
-                    number filling. A region of five tiles contains 1 to 5, and
-                    equal numbers cannot share an edge. With Sides + corners,
-                    they cannot touch at a corner either. Max region is a limit,
-                    not a requirement that every region be that size.
-                  </li>
-                  <li>
-                    It repeatedly reshapes neighbouring regions into random
-                    connected patches, keeping only changes that still allow a
-                    valid filling. The final shapes have no fixed width or
-                    height. Not every possible map is equally likely.
-                  </li>
-                  <li>
-                    It hides numbers according to your difficulty, checking that
-                    the clues still lead to exactly one solution. Extreme also
-                    checks that short, step-by-step reasoning can finish the
-                    puzzle.
-                  </li>
-                  <li>
-                    A final check proves there is exactly one solution before
-                    you play. If a try cannot finish its checks, a new seed is
-                    tried. Maps of up to 45 tiles have a 45-second total budget,
-                    with up to 15 seconds per try. Larger maps have a two-minute
-                    total budget, with up to 40 seconds per try. If verification
-                    cannot finish, generation reports failure instead of giving
-                    you an unchecked puzzle.
-                  </li>
+                  <li>{{ t("setupView.explain1") }}</li>
+                  <li>{{ t("setupView.explain2") }}</li>
+                  <li>{{ t("setupView.explain3") }}</li>
+                  <li>{{ t("setupView.explain4") }}</li>
+                  <li>{{ t("setupView.explain5") }}</li>
+                  <li>{{ t("setupView.explain6") }}</li>
                 </ol>
               </div>
             </details>
@@ -232,93 +228,71 @@ async function generate() {
               v-model="game.preset"
               :disabled="choicesLocked"
             >
-              <option value="3x3">Supermini · 3 × 3</option>
-              <option value="4x4">Mini · 4 × 4</option>
-              <option value="5x5">Small · 5 × 5</option>
-              <option value="7x5">Medium · 7 × 5</option>
-              <option value="9x5">Big · 9 × 5</option>
-              <option value="15x10">Uber · 15 × 10</option>
-              <option value="20x12">Titan · 20 × 12</option>
+              <option v-for="size in presetSizes" :key="size" :value="size">
+                {{ boardSizeLabel(size) }}
+              </option>
             </select>
           </div>
         </div>
         <label class="tile-field"
-          ><span>TILES</span
+          ><span>{{ t("setupView.tilesField") }}</span
           ><select v-model="game.shape" :disabled="choicesLocked">
             <option v-for="shape in tileShapes" :key="shape" :value="shape">
-              {{ shapeLabels[shape] }}
+              {{ shapeLabel(shape) }}
             </option>
           </select></label
         >
         <p class="contact-rule">{{ contactRuleDescription(game.shape) }}</p>
         <label
-          ><span>MAX REGION</span
+          ><span>{{ t("setupView.maxRegionField") }}</span
           ><select
             v-model.number="game.maxRegionSize"
             :disabled="choicesLocked"
           >
             <option v-for="size in [5, 6, 7, 8, 9]" :key="size" :value="size">
-              {{ size }} cells
+              {{ t("common.cells", { count: size }) }}
             </option>
           </select></label
         >
         <label
-          ><span>DIFFICULTY</span
+          ><span>{{ t("setupView.difficultyField") }}</span
           ><select v-model="game.difficulty" :disabled="choicesLocked">
             <option
               v-for="difficulty in difficulties"
               :key="difficulty"
               :value="difficulty"
             >
-              {{ difficulty.charAt(0) + difficulty.slice(1).toLowerCase() }}
+              {{ difficultyLabel(difficulty) }}
             </option>
           </select></label
         >
       </div>
       <aside class="difficulty-guide" aria-labelledby="difficulty-guide-title">
-        <h3 id="difficulty-guide-title">About this difficulty</h3>
+        <h3 id="difficulty-guide-title">
+          {{ t("setupView.aboutDifficulty") }}
+        </h3>
         <p v-if="game.difficulty === 'EASY'">
-          More starting numbers to help you get going: the generator aims to
-          leave about 35% of the tiles filled. Every puzzle has exactly one
-          solution.
+          {{ t("setupView.guideEasy") }}
         </p>
         <p v-else-if="game.difficulty === 'MEDIUM'">
-          A little less guidance: about 30% of the tiles start filled, leaving
-          more connections for you to work out. Every puzzle has exactly one
-          solution.
+          {{ t("setupView.guideMedium") }}
         </p>
         <p v-else-if="game.difficulty === 'HARD'">
-          Fewer starting numbers: about 24% of the tiles start filled. You may
-          need to test possibilities and follow their consequences. Every puzzle
-          has exactly one solution.
+          {{ t("setupView.guideHard") }}
         </p>
         <p v-else-if="game.difficulty === 'EXTREME'">
-          As few clues as we can keep while checking a step-by-step way to solve
-          it. Sometimes you must reason, "If this tile were 3, something would
-          become impossible, so it cannot be 3." Each such check uses at most 10
-          forced placements, without making another guess inside it. Exactly one
-          solution is guaranteed.
+          {{ t("setupView.guideExtreme") }}
         </p>
         <p v-else-if="game.difficulty === 'GODLIKE'">
-          Clues are removed until removing any one more would allow several
-          solutions. There is still exactly one answer, but finding it may mean
-          following a long "what if?" chain, including testing another
-          possibility inside your first one. Unlike Extreme, there is no
-          short-reasoning guarantee.
+          {{ t("setupView.guideGodlike") }}
         </p>
         <p v-if="['EASY', 'MEDIUM', 'HARD'].includes(game.difficulty)">
-          These percentages are targets: extra clues stay if removing them would
-          allow several answers. They control starting help, not a guaranteed
-          solving technique or an exact measure of how hard a map will feel.
+          {{ t("setupView.guideTargets") }}
         </p>
         <p
           v-if="game.difficulty === 'EXTREME' || game.difficulty === 'GODLIKE'"
         >
-          No clue is individually removable under this mode's rules: each
-          remaining clue protects either the single answer or, in Extreme, the
-          checked step-by-step solving path. A different choice of clues might
-          use fewer; these modes can sometimes give the same puzzle. Large maps
-          may need retries for up to two minutes.
+          {{ t("setupView.guideMinimal") }}
         </p>
       </aside>
     </div>
@@ -330,8 +304,12 @@ async function generate() {
       >
         {{
           game.pending
-            ? `WORKING... try ${game.job?.tryNumber ?? 1} · ${Math.floor((game.job?.elapsedMillis ?? 0) / 1000)}s / ${generationBudgetSeconds}s`
-            : "GENERATE PUZZLE"
+            ? t("setupView.working", {
+                tryNumber: game.job?.tryNumber ?? 1,
+                elapsed: Math.floor((game.job?.elapsedMillis ?? 0) / 1000),
+                budget: generationBudgetSeconds,
+              })
+            : t("setupView.generate")
         }}
       </button>
       <button
@@ -340,9 +318,13 @@ async function generate() {
         :disabled="game.cancelling || !game.connected"
         @click="game.cancelGeneration"
       >
-        {{ game.cancelling ? "Cancelling..." : "Cancel generation" }}
+        {{
+          game.cancelling
+            ? t("setupView.cancelling")
+            : t("setupView.cancelGeneration")
+        }}
       </button>
-      <p>Every generated puzzle is checked to have exactly one solution.</p>
+      <p>{{ t("setupView.uniqueGuarantee") }}</p>
     </div>
   </section>
 </template>

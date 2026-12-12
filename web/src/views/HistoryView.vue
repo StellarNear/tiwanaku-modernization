@@ -18,9 +18,10 @@ import { loadBootstrap, HttpError } from "../api";
 import { useDataStore } from "../stores/data";
 import { formatElapsed } from "../historyPresentation";
 import PlayerPicker from "../components/PlayerPicker.vue";
-import { shapeLabels } from "../shapes";
+import { shapeLabel } from "../shapes";
+import { boardSizeLabel, difficultyLabel, presetSizes } from "../i18n";
 import { difficulties, tileShapes } from "../api";
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const settings = useDataStore();
 const history = ref<z.infer<typeof historySchema>>();
 const busy = ref(false),
@@ -40,27 +41,17 @@ const playerOptions = ref<string[]>([]);
 const pickerPlayers = ref<string[]>([]);
 const knownSizes = ref<string[]>([]);
 const editing = ref<string>();
-const presetSizes = [
-  ["3x3", "Tiny · 3 × 3"],
-  ["4x4", "Small · 4 × 4"],
-  ["5x5", "Compact · 5 × 5"],
-  ["7x5", "Medium · 7 × 5"],
-  ["9x5", "Large · 9 × 5"],
-  ["15x10", "Uber · 15 × 10"],
-  ["20x12", "Titan · 20 × 12"],
-] as const;
 const sizeOptions = computed(() => [
-  ...presetSizes.map(([value, label]) => ({ value, label })),
+  ...presetSizes.map((value) => ({ value, label: boardLabel(value) })),
   ...knownSizes.value
-    .filter((size) => !presetSizes.some(([value]) => value === size))
+    .filter((size) => !(presetSizes as readonly string[]).includes(size))
     .map((size) => ({ value: size, label: boardLabel(size) })),
 ]);
 function accuracy(entry: HistoryEntry) {
   return entry.legacyAccuracy === null ? "—" : `${entry.legacyAccuracy}%`;
 }
 function boardLabel(size: string) {
-  if (size === "TITAN") return "TITAN (legacy)";
-  return presetSizes.find(([value]) => value === size)?.[1] ?? size;
+  return boardSizeLabel(size);
 }
 watch(
   [player, mapSize, shape, difficulty, assistance, sort],
@@ -71,10 +62,9 @@ watch([source, format], () => {
 });
 function failure(reason: unknown, mutation = false) {
   error.value =
-    reason instanceof Error ? reason.message : "Local data operation failed.";
+    reason instanceof Error ? reason.message : t("historyView.operationFailed");
   if (mutation && (!(reason instanceof HttpError) || reason.status >= 500))
-    error.value +=
-      " Outcome may be unknown. Reload history/settings or preview the same source to reconcile; do not assume the action failed.";
+    error.value += t("historyView.outcomeUnknown");
 }
 async function operation(action: () => Promise<void>, mutation = false) {
   if (busy.value) return;
@@ -156,16 +146,13 @@ function assign(entry: HistoryEntry, tag: string) {
   return operation(async () => {
     await assignPlayer(entry.recordId, tag);
     await fetchHistory();
-    message.value = tag ? `Result assigned to ${tag}.` : "Player removed.";
+    message.value = tag
+      ? t("historyView.assigned", { tag })
+      : t("historyView.playerRemoved");
   }, true);
 }
 function remove(entry: HistoryEntry) {
-  if (
-    !window.confirm(
-      "Delete this history entry? Export first if needed. The completed puzzle and command receipts are retained; this entry will no longer be listed or exported.",
-    )
-  )
-    return;
+  if (!window.confirm(t("historyView.confirmDelete"))) return;
   return operation(async () => {
     await dataRequest(
       `/api/v1/history/${entry.recordId}?confirmed=true`,
@@ -173,24 +160,18 @@ function remove(entry: HistoryEntry) {
       { method: "DELETE" },
     );
     await fetchHistory();
-    message.value = "History entry deleted.";
+    message.value = t("historyView.deleted");
   }, true);
 }
 function exportData() {
   return operation(async () => {
     const archive = await dataRequest("/api/v1/data/export", archiveSchema);
     download(JSON.stringify(archive), `tiwanaku-history-${Date.now()}.json`);
-    message.value =
-      "History/settings export downloaded. Active attempts require a physical backup.";
+    message.value = t("historyView.exported");
   });
 }
 function physicalBackup() {
-  if (
-    !window.confirm(
-      "Create and download a consistent backup of the entire local database, including active attempts?",
-    )
-  )
-    return;
+  if (!window.confirm(t("historyView.confirmBackup"))) return;
   return operation(async () => {
     const bootstrap = await loadBootstrap();
     const response = await fetch("/api/v1/data/backup?confirmed=true", {
@@ -200,12 +181,11 @@ function physicalBackup() {
     });
     if (!response.ok)
       throw new Error(
-        `Physical backup failed (HTTP ${response.status}). Check server logs and disk space; no successful backup is claimed.`,
+        t("historyView.backupFailed", { status: response.status }),
       );
     const blob = await response.blob();
     download(blob, `tiwanaku-backup-${Date.now()}.zip`, "application/zip");
-    message.value =
-      "Physical backup downloaded. Stop Java and restore into a separate directory; never overwrite a live database.";
+    message.value = t("historyView.backupDownloaded");
   }, true);
 }
 function previewImport() {
@@ -221,7 +201,14 @@ function importData() {
   if (
     !current ||
     !window.confirm(
-      `Import ${current.entries.length} valid records and retain the raw source? ${current.rejected.length} rejected records will be reported. ${restoreSettings.value ? "Saved settings will also be replaced." : "Settings will be preserved."}`,
+      `${t("historyView.confirmImport", {
+        valid: current.entries.length,
+        rejected: current.rejected.length,
+      })} ${
+        restoreSettings.value
+          ? t("historyView.confirmImportSettings")
+          : t("historyView.confirmImportKeep")
+      }`,
     )
   )
     return;
@@ -238,24 +225,26 @@ function importData() {
     });
     await fetchHistory();
     if (restoreSettings.value) await settings.load();
-    message.value = `${outcome.imported} records imported. ${outcome.alreadyImported ? "This exact source was already imported." : ""} ${outcome.rejected.length} rejected records retained in the report. Raw source fingerprint: ${outcome.fingerprint}`;
+    message.value = t("historyView.imported", {
+      count: outcome.imported,
+      already: outcome.alreadyImported
+        ? t("historyView.alreadyImportedNote")
+        : "",
+      rejected: outcome.rejected.length,
+      fingerprint: outcome.fingerprint,
+    });
   }, true);
 }
 async function fileInput(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0];
   if (!file) return;
   await operation(async () => {
-    if (file.size > 4_000_000) throw new Error("Import file exceeds 4 MB.");
+    if (file.size > 4_000_000) throw new Error(t("historyView.fileTooLarge"));
     source.value = await file.text();
   });
 }
 function desktop() {
-  if (
-    !window.confirm(
-      "Read only the known desktop file ~/.prefs/TiwanakuScoreboard for preview? No original data will be changed.",
-    )
-  )
-    return;
+  if (!window.confirm(t("historyView.confirmDesktop"))) return;
   return operation(async () => {
     source.value = (
       await dataRequest(
@@ -265,25 +254,16 @@ function desktop() {
       )
     ).source;
     format.value = "legacy";
-    message.value =
-      "Desktop source loaded. Preview, review rejections, then confirm import.";
+    message.value = t("historyView.desktopLoaded");
   });
 }
 function sameOrigin() {
-  if (
-    !window.confirm(
-      "Read only this origin's legacy Tiwanaku preference key? Data on other origins or devices is inaccessible.",
-    )
-  )
-    return;
+  if (!window.confirm(t("historyView.confirmOrigin"))) return;
   return operation(async () => {
     const raw = localStorage.getItem(
       "pref:app:TiwanakuScoreboard:scoreboard_resultss",
     );
-    if (raw === null)
-      throw new Error(
-        "No legacy scoreboard key exists at this exact origin. Export it from the old origin and upload/paste it here.",
-      );
+    if (raw === null) throw new Error(t("historyView.noOriginKey"));
     source.value = raw;
     format.value = "legacy";
   });
@@ -304,47 +284,52 @@ onMounted(() => void refresh());
 <template>
   <section class="page-panel history-panel">
     <h2>{{ t("history") }}</h2>
-    <div class="play-toolbar leaderboard-tabs" aria-label="Leaderboard">
+    <div
+      class="play-toolbar leaderboard-tabs"
+      :aria-label="t('historyView.leaderboard')"
+    >
       <button
         :aria-pressed="assistance === 'unassisted'"
         @click="assistance = 'unassisted'"
       >
-        Hall of Fame
+        {{ t("historyView.hallOfFame") }}
       </button>
       <button
         :aria-pressed="assistance === 'assisted'"
         @click="assistance = 'assisted'"
       >
-        Hall of Shame
+        {{ t("historyView.hallOfShame") }}
       </button>
       <button :aria-pressed="assistance === ''" @click="assistance = ''">
-        All board
+        {{ t("historyView.allBoard") }}
       </button>
     </div>
     <p>
       {{
         assistance === ""
-          ? "All completed games: pure and assisted games, with combined statistics for the selected filters."
+          ? t("historyView.allDescription")
           : assistance === "assisted"
-            ? "Assisted games: undo, checkpoint restoration, verification or solution help was used."
-            : "Pure games: no undo, checkpoint restoration, verification or solution help. Older games are considered pure."
+            ? t("historyView.assistedDescription")
+            : t("historyView.pureDescription")
       }}
     </p>
-    <p v-if="busy" role="status">Loading/saving local data...</p>
+    <p v-if="busy" role="status">{{ t("historyView.busy") }}</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="message" role="status">{{ message }}</p>
     <form class="history-filters" @submit.prevent="refresh">
       <label
-        >Player filter<select v-model="player" aria-label="Player filter">
-          <option value="">All players</option>
+        >{{ t("historyView.playerFilter")
+        }}<select v-model="player" :aria-label="t('historyView.playerFilter')">
+          <option value="">{{ t("historyView.allPlayers") }}</option>
           <option v-for="name in playerOptions" :key="name" :value="name">
             {{ name }}
           </option>
         </select></label
       >
       <label
-        >Board filter<select v-model="mapSize" aria-label="Board filter">
-          <option value="">All boards</option>
+        >{{ t("historyView.boardFilter")
+        }}<select v-model="mapSize" :aria-label="t('historyView.boardFilter')">
+          <option value="">{{ t("historyView.allBoards") }}</option>
           <option
             v-for="size in sizeOptions"
             :key="size.value"
@@ -355,71 +340,87 @@ onMounted(() => void refresh());
         </select></label
       >
       <label
-        >Tiles filter<select v-model="shape" aria-label="Tiles filter">
-          <option value="">All tiles</option>
+        >{{ t("historyView.tilesFilter")
+        }}<select v-model="shape" :aria-label="t('historyView.tilesFilter')">
+          <option value="">{{ t("historyView.allTiles") }}</option>
           <option v-for="tile in tileShapes" :key="tile" :value="tile">
-            {{ shapeLabels[tile] }}
+            {{ shapeLabel(tile) }}
           </option>
         </select></label
       >
       <label
-        >Difficulty filter<select
+        >{{ t("historyView.difficultyFilter")
+        }}<select
           v-model="difficulty"
-          aria-label="Difficulty filter"
+          :aria-label="t('historyView.difficultyFilter')"
         >
-          <option value="">All difficulties</option>
+          <option value="">{{ t("historyView.allDifficulties") }}</option>
           <option v-for="mode in difficulties" :key="mode" :value="mode">
-            {{ mode }}
+            {{ difficultyLabel(mode) }}
           </option>
-          <option value="unknown">Unknown / legacy</option>
+          <option value="unknown">{{ t("historyView.unknownLegacy") }}</option>
         </select></label
       >
       <label
-        >Sort<select v-model="sort" aria-label="Sort">
-          <option value="date-desc">Newest</option>
-          <option value="date-asc">Oldest</option>
-          <option value="time-asc">Fastest</option>
-          <option value="time-desc">Slowest</option>
+        >{{ t("historyView.sort")
+        }}<select v-model="sort" :aria-label="t('historyView.sort')">
+          <option value="date-desc">{{ t("historyView.newest") }}</option>
+          <option value="date-asc">{{ t("historyView.oldest") }}</option>
+          <option value="time-asc">{{ t("historyView.fastest") }}</option>
+          <option value="time-desc">{{ t("historyView.slowest") }}</option>
         </select></label
       >
     </form>
-    <div v-if="history" class="history-summary" aria-label="History summary">
+    <div
+      v-if="history"
+      class="history-summary"
+      :aria-label="t('historyView.summary')"
+    >
       <div>
-        <span>Games</span><strong>{{ history.summary.count }} results</strong>
+        <span>{{ t("historyView.games") }}</span
+        ><strong>{{
+          t("historyView.results", { count: history.summary.count })
+        }}</strong>
       </div>
       <div>
-        <span>Total time</span
+        <span>{{ t("historyView.totalTime") }}</span
         ><strong>{{ formatElapsed(history.summary.elapsedSum) }}</strong>
       </div>
       <div>
-        <span>Mean accuracy</span
+        <span>{{ t("historyView.meanAccuracy") }}</span
         ><strong>{{
           history.summary.legacyAccuracyMean === null
             ? "—"
-            : `${history.summary.legacyAccuracyMean.toFixed(1)}%`
+            : `${history.summary.legacyAccuracyMean.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`
         }}</strong>
       </div>
     </div>
     <p v-if="history && !history.entries.length">
-      No history matches these filters.
+      {{ t("historyView.noMatches") }}
     </p>
     <div v-if="history?.entries.length" class="history-table-wrap">
       <table class="history-table">
         <caption>
-          Completed games. Click a player to reassign the result.
+          {{
+            t("historyView.caption")
+          }}
         </caption>
         <thead>
           <tr>
-            <th>Player</th>
-            <th>Board</th>
-            <th>Tiles</th>
-            <th>Difficulty</th>
-            <th class="num">Max region</th>
-            <th class="num">Time</th>
-            <th class="num">Accuracy</th>
-            <th class="num">Clicks / misses</th>
-            <th>Date</th>
-            <th><span class="visually-hidden">Actions</span></th>
+            <th>{{ t("historyView.colPlayer") }}</th>
+            <th>{{ t("historyView.colBoard") }}</th>
+            <th>{{ t("historyView.colTiles") }}</th>
+            <th>{{ t("historyView.colDifficulty") }}</th>
+            <th class="num">{{ t("historyView.colMaxRegion") }}</th>
+            <th class="num">{{ t("historyView.colTime") }}</th>
+            <th class="num">{{ t("historyView.colAccuracy") }}</th>
+            <th class="num">{{ t("historyView.colClicks") }}</th>
+            <th>{{ t("historyView.colDate") }}</th>
+            <th>
+              <span class="visually-hidden">{{
+                t("historyView.colActions")
+              }}</span>
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -434,27 +435,27 @@ onMounted(() => void refresh());
                 :current="entry.playerTag ?? ''"
                 :players="pickerPlayers"
                 :disabled="busy"
-                label="Player for this result"
+                :label="t('historyView.playerForResult')"
                 @pick="assign(entry, $event)"
               />
               <button
                 v-else
                 class="saved-player"
                 :class="{ unknown: !entry.playerTag }"
-                title="Change player"
+                :title="t('historyView.changePlayer')"
                 :disabled="busy"
                 @click="editing = entry.recordId"
               >
-                {{ entry.playerTag || "N/A" }}
+                {{ entry.playerTag || t("common.na") }}
               </button>
             </td>
             <td>
               <strong>{{ boardLabel(entry.mapSize) }}</strong>
             </td>
             <td>
-              {{ shapeLabels[entry.puzzleSettings?.shape ?? "SQUARE"] }}
+              {{ shapeLabel(entry.puzzleSettings?.shape ?? "SQUARE") }}
             </td>
-            <td>{{ entry.puzzleSettings?.difficulty ?? "—" }}</td>
+            <td>{{ difficultyLabel(entry.puzzleSettings?.difficulty) }}</td>
             <td class="num">
               {{ entry.puzzleSettings?.maxRegionSize ?? "—" }}
             </td>
@@ -473,7 +474,7 @@ onMounted(() => void refresh());
               {{
                 entry.completedMillis === null
                   ? "—"
-                  : new Date(entry.completedMillis).toLocaleString([], {
+                  : new Date(entry.completedMillis).toLocaleString(locale, {
                       dateStyle: "short",
                       timeStyle: "short",
                     })
@@ -483,8 +484,8 @@ onMounted(() => void refresh());
               <button
                 class="icon-button"
                 :disabled="busy"
-                aria-label="Delete history entry"
-                title="Delete history entry"
+                :aria-label="t('historyView.deleteEntry')"
+                :title="t('historyView.deleteEntry')"
                 @click="remove(entry)"
               >
                 ✕
@@ -494,33 +495,32 @@ onMounted(() => void refresh());
         </tbody>
       </table>
     </div>
-    <h3>Backups and import</h3>
+    <h3>{{ t("historyView.backupsTitle") }}</h3>
     <div class="play-toolbar">
       <button :disabled="busy" @click="exportData">
-        Export history and settings</button
+        {{ t("historyView.exportData") }}</button
       ><button :disabled="busy" @click="physicalBackup">
-        Download full database backup
+        {{ t("historyView.fullBackup") }}
       </button>
     </div>
     <p>
-      Logical JSON exports contain history/settings, not playable boards or
-      unfinished attempts. Full ZIP backups preserve the entire database. Keep
-      originals; restore ZIPs into a separate directory with Java stopped.
+      {{ t("historyView.backupNote") }}
     </p>
     <div class="data-form">
       <label
-        >Import format<select v-model="format" :disabled="busy">
-          <option value="legacy">
-            Legacy scores (delimited or desktop XML)
-          </option>
-          <option value="logical">Tiwanaku history/settings JSON</option>
+        >{{ t("historyView.importFormat")
+        }}<select v-model="format" :disabled="busy">
+          <option value="legacy">{{ t("historyView.formatLegacy") }}</option>
+          <option value="logical">{{ t("historyView.formatLogical") }}</option>
         </select></label
       >
       <label
-        >Import file<input type="file" :disabled="busy" @change="fileInput"
+        >{{ t("historyView.importFile")
+        }}<input type="file" :disabled="busy" @change="fileInput"
       /></label>
       <label
-        >Import source<textarea
+        >{{ t("historyView.importSource")
+        }}<textarea
           v-model="source"
           :disabled="busy"
           maxlength="4000000"
@@ -529,19 +529,25 @@ onMounted(() => void refresh());
       </label>
       <div class="play-toolbar">
         <button :disabled="busy" @click="desktop">
-          Preview known desktop file</button
+          {{ t("historyView.previewDesktop") }}</button
         ><button :disabled="busy" @click="sameOrigin">
-          Read this origin's legacy key</button
+          {{ t("historyView.readOrigin") }}</button
         ><button :disabled="busy || !source" @click="previewImport">
-          Preview import
+          {{ t("historyView.previewImport") }}
         </button>
       </div>
       <template v-if="preview">
         <p class="import-preview">
-          {{ preview.entries.length }} valid records;
-          {{ preview.rejected.length }} rejected.
           {{
-            preview.alreadyImported ? "Already imported." : "Not imported yet."
+            t("historyView.previewSummary", {
+              valid: preview.entries.length,
+              rejected: preview.rejected.length,
+            })
+          }}
+          {{
+            preview.alreadyImported
+              ? t("historyView.alreadyImported")
+              : t("historyView.notImported")
           }}
         </p>
         <ul>
@@ -550,24 +556,26 @@ onMounted(() => void refresh());
           </li>
         </ul>
         <p v-for="entry in preview.entries.slice(0, 10)" :key="entry.recordId">
-          {{ entry.mapSize }} · {{ entry.playerTag ?? "Anonymous" }} ·
-          {{ entry.elapsedMillis ?? "unknown" }} ms · {{ entry.scoringVersion }}
+          {{ entry.mapSize }} ·
+          {{ entry.playerTag ?? t("historyView.anonymous") }} ·
+          {{ entry.elapsedMillis ?? t("historyView.unknownTime") }} ms ·
+          {{ entry.scoringVersion }}
         </p>
         <label v-if="format === 'logical'"
-          ><input v-model="restoreSettings" type="checkbox" />Also replace saved
-          settings</label
+          ><input v-model="restoreSettings" type="checkbox" />{{
+            t("historyView.replaceSettings")
+          }}</label
         >
-        <button :disabled="busy" @click="importData">Confirm import</button>
+        <button :disabled="busy" @click="importData">
+          {{ t("historyView.confirmImportButton") }}
+        </button>
         <button :disabled="busy" @click="rawBackup">
-          Download retained raw import source
+          {{ t("historyView.downloadRaw") }}
         </button>
       </template>
     </div>
     <p>
-      Remote browser data must be exported at its old exact origin (scheme, host
-      and port), then uploaded or pasted here. Android private preferences
-      require an in-app exporter/update bridge; desktop Java cannot read another
-      device. No source is deleted or modified.
+      {{ t("historyView.remoteNote") }}
     </p>
   </section>
 </template>

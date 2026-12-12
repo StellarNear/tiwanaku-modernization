@@ -26,7 +26,7 @@ public final class ApiExceptionHandler {
     public ResponseEntity<ProblemDetail> invalidJson(HttpServletRequest request) {
         LOGGER.warn("Invalid JSON request method={} path={}", request.getMethod(), request.getRequestURI());
         return ResponseEntity.badRequest().body(ProblemDetail.forStatusAndDetail(org.springframework.http.HttpStatus.BAD_REQUEST,
-                "Invalid JSON request: check required fields, types and unsupported properties."));
+                UserMessages.localize("Invalid JSON request: check required fields, types and unsupported properties.")));
     }
 
     @ExceptionHandler({org.springframework.dao.DataAccessException.class, java.io.IOException.class, java.io.UncheckedIOException.class})
@@ -34,7 +34,7 @@ public final class ApiExceptionHandler {
         LOGGER.error("Local storage operation failed method={} path={}", request.getMethod(), request.getRequestURI(), exception);
         return ResponseEntity.status(503).body(ProblemDetail.forStatusAndDetail(
                 org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
-                "Local storage failed. No successful save is acknowledged. Check free disk space/permissions and preserve the data directory; reconnect to reconcile any uncertain action."));
+                UserMessages.localize("Local storage failed. No successful save is acknowledged. Check free disk space/permissions and preserve the data directory; reconnect to reconcile any uncertain action.")));
     }
 
     @ExceptionHandler(ApiException.class)
@@ -43,6 +43,6 @@ public final class ApiExceptionHandler {
                 request.getMethod(), request.getRequestURI(), exception.getStatusCode().value(),
                 exception.getReason());
         return ResponseEntity.status(exception.getStatusCode())
-                .body(ProblemDetail.forStatusAndDetail(exception.getStatusCode(), exception.getReason()));
+                .body(ProblemDetail.forStatusAndDetail(exception.getStatusCode(), UserMessages.localize(exception.getReason())));
     }
 }

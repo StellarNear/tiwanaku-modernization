@@ -33,7 +33,10 @@ function solveSmallSquare(regionIds: number[], givens: number[]) {
   return solutions[0]!;
 }
 
-for (const difficulty of ["EXTREME", "GODLIKE"] as const) {
+for (const [difficulty, label] of [
+  ["EXTREME", "Extreme"],
+  ["GODLIKE", "Godlike"],
+] as const) {
   test(`${difficulty} persists through settings, generation, completion and leaderboard`, async ({
     page,
     request,
@@ -88,7 +91,7 @@ for (const difficulty of ["EXTREME", "GODLIKE"] as const) {
         .getByRole("button", { name: "GENERATE PUZZLE", exact: true })
         .click();
       await expect(page.locator(".cell")).toHaveCount(9, { timeout: 35000 });
-      await expect(page.locator(".hud")).toContainText(difficulty);
+      await expect(page.locator(".hud")).toContainText(label);
       const attemptId = await page.evaluate(() =>
         sessionStorage.getItem("tiwanaku.attemptId"),
       );
@@ -127,7 +130,7 @@ for (const difficulty of ["EXTREME", "GODLIKE"] as const) {
       await page.goto("/history");
       await expect(
         page.locator(`tr[data-record-id="${attemptId}"]`),
-      ).toContainText(difficulty);
+      ).toContainText(label);
     } finally {
       const latest = settingsSnapshotSchema.parse(
         await (await request.get("/api/v1/settings")).json(),
