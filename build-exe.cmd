@@ -18,6 +18,12 @@ if not exist "%CSC%" (
   exit /b 1
 )
 
+set "ICON=%~dp0ico\ico.ico"
+set "JPACKAGE_ICON="
+set "WIN32_ICON="
+if exist "%ICON%" set "JPACKAGE_ICON=--icon "%ICON%""
+if exist "%ICON%" set "WIN32_ICON=/win32icon:"%ICON%""
+
 if /i not "%~1"=="--skip-build" (
   call "%~dp0build-fast.cmd" || exit /b 1
 )
@@ -32,7 +38,7 @@ mkdir "%WORK%\input" || exit /b 1
 copy /y "server\target\tiwanaku.jar" "%WORK%\input\" >nul || exit /b 1
 
 echo Building the Java app-image...
-"%JPACKAGE%" --type app-image --name Tiwanaku --dest "%WORK%\image" --input "%WORK%\input" --main-jar tiwanaku.jar --win-console || exit /b 1
+"%JPACKAGE%" --type app-image --name Tiwanaku --dest "%WORK%\image" --input "%WORK%\input" --main-jar tiwanaku.jar --win-console %JPACKAGE_ICON% || exit /b 1
 
 echo Compressing...
 tar -a -c -f "%WORK%\app.zip" -C "%WORK%\image" Tiwanaku || exit /b 1
@@ -42,7 +48,7 @@ if not exist dist mkdir dist
 "%CSC%" /nologo /codepage:65001 /optimize+ /target:exe /platform:x64 /out:dist\Tiwanaku.exe ^
   /resource:"%WORK%\app.zip",app.zip ^
   /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll ^
-  packaging\windows\TiwanakuLauncher.cs || exit /b 1
+  %WIN32_ICON% packaging\windows\TiwanakuLauncher.cs || exit /b 1
 
 echo Done: %~dp0dist\Tiwanaku.exe
 exit /b 0

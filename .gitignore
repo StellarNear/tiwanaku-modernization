@@ -119,12 +119,12 @@ Thumbs.db
 
 /legacy/teavm/build/
 
-/server/target/
+## Maven (build output of every module)
+target/
+
 /web/node_modules/
 /web/dist/
 /web/*.tsbuildinfo
 /web/test-results/
 /web/playwright-report/
-
-/puzzle-engine/target/
 
