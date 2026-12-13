@@ -1584,3 +1584,17 @@ select,
 .connection {
   color: var(--muted-color);
 }
+/* On touch screens a long press is the right click: keep the system callout off the board. */
+.board-viewport {
+  -webkit-touch-callout: none;
+}
+.atlas-sheet .viewport-controls button.note-mode[aria-pressed="true"],
+:root[data-theme]
+  .atlas-sheet
+  .viewport-controls
+  button.note-mode[aria-pressed="true"] {
+  color: #fff;
+  background: #2f6b4f;
+  border-color: #2f6b4f;
+  font-weight: 700;
+}

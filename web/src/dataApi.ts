@@ -5,6 +5,7 @@ import {
   request,
   tileShapeSchema,
 } from "./api";
+import { t } from "./i18n";
 
 const integer = z.number().int().safe().nonnegative();
 export const settingsSchema = z.strictObject({
@@ -124,12 +125,39 @@ export async function dataRequest<T>(
 ) {
   return request(await loadBootstrap(), path, schema, init);
 }
-export function download(
+/** Injected by the Android app, whose WebView cannot save blob: downloads by itself. */
+interface AndroidDownloads {
+  /** Returns "" once saved to Downloads, otherwise the failure reason. */
+  saveDownload(filename: string, type: string, base64: string): string;
+}
+function blobBase64(blob: Blob) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).replace(/^[^,]*,/, ""));
+    reader.onerror = () =>
+      reject(reader.error ?? new Error(String(reader.error)));
+    reader.readAsDataURL(blob);
+  });
+}
+export async function download(
   content: BlobPart,
   filename: string,
   type = "application/json",
 ) {
-  const url = URL.createObjectURL(new Blob([content], { type }));
+  const blob = new Blob([content], { type });
+  const android = (window as { TiwanakuAndroid?: AndroidDownloads })
+    .TiwanakuAndroid;
+  if (android) {
+    const failure = android.saveDownload(
+      filename,
+      type,
+      await blobBase64(blob),
+    );
+    if (failure)
+      throw new Error(t("historyView.downloadFailed", { reason: failure }));
+    return;
+  }
+  const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = filename;

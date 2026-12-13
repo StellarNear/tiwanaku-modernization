@@ -166,7 +166,10 @@ function remove(entry: HistoryEntry) {
 function exportData() {
   return operation(async () => {
     const archive = await dataRequest("/api/v1/data/export", archiveSchema);
-    download(JSON.stringify(archive), `tiwanaku-history-${Date.now()}.json`);
+    await download(
+      JSON.stringify(archive),
+      `tiwanaku-history-${Date.now()}.json`,
+    );
     message.value = t("historyView.exported");
   });
 }
@@ -184,7 +187,11 @@ function physicalBackup() {
         t("historyView.backupFailed", { status: response.status }),
       );
     const blob = await response.blob();
-    download(blob, `tiwanaku-backup-${Date.now()}.zip`, "application/zip");
+    await download(
+      blob,
+      `tiwanaku-backup-${Date.now()}.zip`,
+      "application/zip",
+    );
     message.value = t("historyView.backupDownloaded");
   }, true);
 }
@@ -276,7 +283,11 @@ function rawBackup() {
       `/api/v1/data/imports/${fingerprint}`,
       sourceSchema,
     );
-    download(raw.source, `tiwanaku-import-${fingerprint}.txt`, "text/plain");
+    await download(
+      raw.source,
+      `tiwanaku-import-${fingerprint}.txt`,
+      "text/plain",
+    );
   });
 }
 onMounted(() => void refresh());

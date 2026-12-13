@@ -229,6 +229,9 @@ export const en = {
     resume: "Resume",
     pause: "Pause",
     clearNotes: "Clear notes",
+    noteMode: "Notes mode",
+    noteModeTitle:
+      "While on, a tap adds 1 to the cell's pencil note and a long press counts it down, like the mouse wheel.",
     gameInformation: "Game information",
     clock: "Clock",
     currentLocalTime: "Current local time",
@@ -284,6 +287,8 @@ export const en = {
       "Terrain is decorative. Two forest regions remain separate when a bold line divides them. Numbers with a thick red ring are fixed clues.",
     rules3:
       "Left-click a cell to increase its number, right-click to decrease. Digits also enter values; Delete, Backspace or 0 clears; arrows move. Scroll the mouse wheel over a cell to pencil a small note (up counts up, down counts down); notes never count as clicks and vanish when you click that cell.",
+    rulesTouch:
+      "On a touch screen, tap a cell to increase its number and press and hold to decrease it. Turn on Notes mode to pencil notes instead: tap counts up, press and hold counts down.",
     rules4:
       "Undo or Ctrl+Z rolls back the last edited cell, grouping successive value changes on that cell, without reducing the click count. Redo or Ctrl+Shift+Z restores the whole cell edit. Verify checks filled cells against the solution and highlights only incorrect entries, without showing the correct values. These controls also work in fullscreen. Obvious hint frames in green a cell whose value follows directly from the visible board and explains the deduction; if some entries are wrong, it highlights them like Verify instead. Random hint reveals a random completely empty cell as a fixed blue-ringed clue, preserved by undo. Undo, redo, solution verification, Obvious hint and Random hint permanently move the game and its saves to Hall of Shame. Unassisted results stay in Hall of Fame.",
     rules5:
@@ -399,6 +404,7 @@ export const en = {
       "Physical backup failed (HTTP {status}). Check server logs and disk space; no successful backup is claimed.",
     backupDownloaded:
       "Physical backup downloaded. Stop Java and restore into a separate directory; never overwrite a live database.",
+    downloadFailed: "Could not save the file to Downloads: {reason}",
     confirmImport:
       "Import {valid} valid records and retain the raw source? {rejected} rejected records will be reported.",
     confirmImportSettings: "Saved settings will also be replaced.",
@@ -683,6 +689,9 @@ export const fr: MessageSchema = {
     resume: "Reprendre",
     pause: "Pause",
     clearNotes: "Effacer les notes",
+    noteMode: "Mode notes",
+    noteModeTitle:
+      "Quand il est actif, un appui ajoute 1 à la note au crayon de la case et un appui long la fait descendre, comme la molette.",
     gameInformation: "Informations de la partie",
     clock: "Heure",
     currentLocalTime: "Heure locale",
@@ -742,6 +751,8 @@ export const fr: MessageSchema = {
       "Le terrain est décoratif. Deux régions de forêt restent séparées quand un trait épais les divise. Les nombres entourés d'un épais anneau rouge sont des nombres de départ fixes.",
     rules3:
       "Clic gauche sur une case pour augmenter son nombre, clic droit pour le diminuer. Les chiffres du clavier saisissent aussi une valeur ; Suppr, Retour arrière ou 0 efface ; les flèches déplacent. Faites tourner la molette sur une case pour noter un petit chiffre au crayon (vers le haut pour monter, vers le bas pour descendre) ; les notes ne comptent jamais comme des clics et disparaissent quand vous cliquez sur la case.",
+    rulesTouch:
+      "Sur écran tactile, touchez une case pour augmenter son nombre et faites un appui long pour le diminuer. Activez Mode notes pour écrire des notes au crayon à la place : un appui fait monter, un appui long fait descendre.",
     rules4:
       "Annuler ou Ctrl+Z revient sur la dernière case modifiée (les changements successifs sur cette case sont regroupés), sans réduire le nombre de clics. Rétablir ou Ctrl+Maj+Z refait la modification. Vérifier compare les cases remplies avec la solution et signale seulement les erreurs, sans montrer les bonnes valeurs. Ces commandes fonctionnent aussi en plein écran. Indice évident encadre en vert une case qui se déduit directement du plateau et explique le raisonnement ; s'il y a des erreurs, il les signale comme Vérifier. Indice au hasard révèle une case vide au hasard comme indice fixe entouré de bleu, conservé par l'annulation. Annuler, Rétablir, Vérifier, Indice évident et Indice au hasard envoient définitivement la partie et ses sauvegardes au Mur de la honte. Les parties sans aide restent au Tableau d'honneur.",
     rules5:
@@ -858,6 +869,8 @@ export const fr: MessageSchema = {
       "La sauvegarde complète a échoué (HTTP {status}). Vérifiez les journaux du serveur et l'espace disque ; aucune sauvegarde n'a été réalisée.",
     backupDownloaded:
       "Sauvegarde complète téléchargée. Pour la restaurer, arrêtez le jeu et restaurez-la dans un dossier séparé ; n'écrasez jamais une base en cours d'utilisation.",
+    downloadFailed:
+      "Impossible d'enregistrer le fichier dans Téléchargements : {reason}",
     confirmImport:
       "Importer {valid} enregistrements valides et conserver la source brute ? {rejected} enregistrements rejetés seront signalés.",
     confirmImportSettings: "Les paramètres enregistrés seront aussi remplacés.",

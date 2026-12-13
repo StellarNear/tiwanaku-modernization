@@ -81,6 +81,42 @@ again while the game is running only reopens the browser. Saves remain in
 The executable is not code-signed, so Windows SmartScreen may show "Windows
 protected your PC" on first launch: choose **More info**, then **Run anyway**.
 
+## Android tablet (Tiwanaku.apk)
+
+To produce an APK for Android 10 or later (64-bit ARM, which covers current
+tablets), run from the repository root on Windows:
+
+```cmd
+build-apk.cmd
+```
+
+It runs `build-fast.cmd` (`--skip-build` reuses `server\target\tiwanaku.jar`),
+then `packaging\android\BuildApk.java` with your JDK 25. No Android Studio or
+Gradle is needed: the first run downloads, checks and caches the Android build
+tools and an Android OpenJDK 25 (Termux packages) in
+`%LOCALAPPDATA%\TiwanakuAndroidBuild` (about 250 MB). The result is
+`dist\Tiwanaku.apk` (about 55 MB).
+
+The APK runs the same game JAR with its own reduced Java runtime on
+`127.0.0.1:47917` and shows it fullscreen in landscape, so every feature works
+as on the desktop. On a touch screen, tap a cell to increase it and press and
+hold to decrease it (the right click); the **Mode notes** button turns taps and
+long presses into pencil notes instead of the mouse wheel. Exports and backups
+are saved to the tablet's **Downloads** folder.
+
+Installing: copy the APK to the tablet and open it, allowing installation from
+that source when Android asks. The first launch unpacks the runtime and takes
+longer (up to a minute); later launches only start the server. If the game
+cannot start, the error and its log are shown on screen and copied to
+Downloads as `tiwanaku-journal-*.txt`.
+
+The APK is signed with a key created on the first build,
+`%LOCALAPPDATA%\TiwanakuAndroidBuild\tiwanaku-release.keystore`. Keep it:
+Android only installs an update over an existing install when it is signed with
+the same key (otherwise uninstall first, which deletes the tablet's saves).
+`TIWANAKU_KEYSTORE` and `TIWANAKU_KEYSTORE_PASS` select another key, and
+`TIWANAKU_ANDROID_CACHE` another cache directory.
+
 ## Language
 
 The interface is in French by default; English can be chosen in **Paramètres**

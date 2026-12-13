@@ -1083,3 +1083,46 @@ test("a won hexagon game is recorded with its tile shape on the leaderboard", as
     .selectOption("HEXAGON");
   await expect(row).toBeVisible();
 });
+
+test.describe("touch screens", () => {
+  test.use({ hasTouch: true });
+
+  test("notes mode turns taps and long presses into pencil notes", async ({
+    page,
+    request,
+  }) => {
+    const { board } = await openGame(page, request);
+    expect(
+      await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches),
+    ).toBe(true);
+    const index = board.givens.indexOf(0);
+    const cell = page.locator(".cell").nth(index);
+    const note = cell.locator(".wheel-note");
+    const mode = page.getByRole("button", { name: "Notes mode", exact: true });
+    await expect(mode).toHaveAttribute("aria-pressed", "false");
+
+    await mode.click();
+    await expect(mode).toHaveAttribute("aria-pressed", "true");
+    await cell.tap();
+    await expect(note).toHaveText("1");
+    await expect(cell.locator(".cell-value")).toHaveCount(0);
+    await cell.dispatchEvent("contextmenu");
+    await expect(note).toHaveCount(0);
+    await expect(page.getByLabel("Total clicks")).toHaveText("0");
+
+    await mode.click();
+    await expect(mode).toHaveAttribute("aria-pressed", "false");
+    await cell.tap();
+    await expect(cell.locator(".cell-value")).toHaveText("1");
+  });
+});
+
+test("notes mode button only appears on touch screens", async ({
+  page,
+  request,
+}) => {
+  await openGame(page, request);
+  await expect(
+    page.getByRole("button", { name: "Notes mode", exact: true }),
+  ).toHaveCount(0);
+});

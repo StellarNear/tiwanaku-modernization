@@ -159,6 +159,11 @@ function newPuzzle() {
   void router.push("/setup");
 }
 const boardDisabled = computed(() => !game.editable);
+/** Touch screens have no mouse wheel: Notes mode turns tap/long press into note +1/−1. */
+const touchScreen =
+  typeof window.matchMedia === "function" &&
+  window.matchMedia("(any-pointer: coarse)").matches;
+const noteMode = ref(false);
 const slowSave = ref(false);
 let slowSaveTimer: number | undefined;
 watch(
@@ -173,13 +178,18 @@ watch(
 
 function select(index: number, event: MouseEvent) {
   game.selectedCell = index;
-  if (event.detail > 0) {
+  if (event.detail > 0 && noteMode.value) game.stepWheelNote(index, 1);
+  else if (event.detail > 0) {
     game.clearWheelNote(index);
     void game.cycleValue(1);
   }
 }
 function secondary(index: number) {
   game.selectedCell = index;
+  if (noteMode.value) {
+    game.stepWheelNote(index, -1);
+    return;
+  }
   game.clearWheelNote(index);
   void game.cycleValue(-1);
 }
@@ -429,6 +439,15 @@ onUnmounted(() => {
               @click="game.pause"
             >
               {{ t("playView.pause") }}
+            </button>
+            <button
+              v-if="touchScreen"
+              class="note-mode"
+              :aria-pressed="noteMode"
+              :title="t('playView.noteModeTitle')"
+              @click="noteMode = !noteMode"
+            >
+              {{ t("playView.noteMode") }}
             </button>
             <button
               :disabled="!Object.keys(game.wheelNotes).length"
@@ -694,6 +713,9 @@ onUnmounted(() => {
         </p>
         <p>
           {{ t("playView.rules3") }}
+        </p>
+        <p v-if="touchScreen">
+          {{ t("playView.rulesTouch") }}
         </p>
         <p>
           {{ t("playView.rules4") }}
