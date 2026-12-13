@@ -104,7 +104,6 @@ watch(
 const shameMessages: Partial<Record<CommandType, string>> = {
   UNDO: "playView.shameTimeTravel",
   REDO: "playView.shameTimeTravel",
-  RESTORE_CHECKPOINT: "playView.shameTimeTravel",
   CHECK_SOLUTION: "playView.shameVerify",
   EXPLAIN: "playView.shameExplain",
   HINT: "playView.shameHint",
@@ -174,17 +173,15 @@ watch(
 
 function select(index: number, event: MouseEvent) {
   game.selectedCell = index;
-  if (game.cycleMode && event.detail > 0) {
+  if (event.detail > 0) {
     game.clearWheelNote(index);
     void game.cycleValue(1);
   }
 }
 function secondary(index: number) {
   game.selectedCell = index;
-  if (game.cycleMode) {
-    game.clearWheelNote(index);
-    void game.cycleValue(-1);
-  }
+  game.clearWheelNote(index);
+  void game.cycleValue(-1);
 }
 const confetti = Array.from({ length: 36 }, (_, index) => ({
   left: `${(index * 37) % 100}%`,
@@ -253,19 +250,6 @@ async function onKeydown(event: KeyboardEvent) {
       return;
     game.selectedCell = next;
     await terrainBoard.value?.focus(next);
-  }
-}
-function checkpoint() {
-  if (
-    !game.attempt?.progress.hasCheckpoint ||
-    window.confirm(t("playView.confirmCheckpoint"))
-  ) {
-    void game.command("CHECKPOINT");
-  }
-}
-function restore() {
-  if (window.confirm(t("playView.confirmRestore"))) {
-    void assistedCommand("RESTORE_CHECKPOINT");
   }
 }
 function restart() {
@@ -566,24 +550,6 @@ onUnmounted(() => {
           <button @click="help?.showModal()">
             {{ t("playView.rulesHelp") }}
           </button>
-          <div class="play-toolbar">
-            <label
-              ><input v-model="game.cycleMode" type="checkbox" />{{
-                t("playView.cycleMode")
-              }}</label
-            >
-          </div>
-          <div class="play-toolbar">
-            <button :disabled="boardDisabled" @click="checkpoint">
-              {{ t("playView.saveCheckpoint") }}
-            </button>
-            <button
-              :disabled="boardDisabled || !game.attempt.progress.hasCheckpoint"
-              @click="restore"
-            >
-              {{ t("playView.restoreCheckpoint") }}
-            </button>
-          </div>
           <p v-if="game.attempt.status === 'COMPLETED'" class="completion">
             {{
               t("playView.completion", {

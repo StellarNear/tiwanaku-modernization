@@ -145,7 +145,6 @@ test("real Java generation, routed play, saved entry and shell navigation", asyn
     .click();
   await expect(page).toHaveURL(/\/play$/);
   await expect(page.locator(".cell")).toHaveCount(9);
-  await page.getByLabel("Click to change cycle", { exact: false }).uncheck();
   const move = await page.evaluate(async () => {
     const id = sessionStorage.getItem("tiwanaku.attemptId");
     const response = await fetch(
@@ -179,7 +178,7 @@ test("real Java generation, routed play, saved entry and shell navigation", asyn
     }
     throw new Error("No legal test entry");
   });
-  await page.locator(".cell").nth(move.cell).click();
+  await page.locator(".cell").nth(move.cell).focus();
   await page.keyboard.press(String(move.value));
   await expect(page.locator(".board-meta")).toContainText("REV 1");
   await page.reload();

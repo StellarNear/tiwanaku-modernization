@@ -250,17 +250,10 @@ export const en = {
     editableCell: "Editable cell",
     selectPrompt: "Select a cell to inspect its region and enter values.",
     rulesHelp: "Rules and keyboard help",
-    cycleMode: "Click to change cycle (left + / right −)",
-    saveCheckpoint: "Save checkpoint",
-    restoreCheckpoint: "Restore checkpoint",
     completion:
       "Result saved · {time} active · {entries} entries · {wrong} noncanonical entries.",
     sideHelp:
-      "Left/right click changes a value. Mouse wheel over a cell writes a note that does not count as a click. Digits enter values; Delete clears; arrows move selection. Clear notes removes only mouse-wheel notes, not entered values. Ctrl+Z undoes the last edited cell, grouping successive value changes, without reducing clicks; Ctrl+Shift+Z redoes it. Verify highlights incorrect values without revealing the solution. Obvious hint frames in green a cell whose value follows directly from the board and explains why. Random hint locks one random completely empty cell to its solution value, with a blue ring. Undo, redo, checkpoint restoration, solution verification, Obvious hint and Random hint permanently mark this game and its saves as assisted.",
-    confirmCheckpoint:
-      "Replace your saved checkpoint with this board and notes?",
-    confirmRestore:
-      "Restore checkpoint values and notes? Time will not be reset. You can undo this restore.",
+      "Left/right click changes a value. Mouse wheel over a cell writes a note that does not count as a click. Digits enter values; Delete clears; arrows move selection. Clear notes removes only mouse-wheel notes, not entered values. Ctrl+Z undoes the last edited cell, grouping successive value changes, without reducing clicks; Ctrl+Shift+Z redoes it. Verify highlights incorrect values without revealing the solution. Obvious hint frames in green a cell whose value follows directly from the board and explains why. Random hint locks one random completely empty cell to its solution value, with a blue ring. Undo, redo, solution verification, Obvious hint and Random hint permanently mark this game and its saves as assisted.",
     confirmRestart:
       "Restart this same puzzle as a new replay attempt? The original attempt is kept.",
     shameTimeTravel: "Time travel detected. The Tiwanaku elders saw that.",
@@ -292,7 +285,7 @@ export const en = {
     rules3:
       "Left-click a cell to increase its number, right-click to decrease. Digits also enter values; Delete, Backspace or 0 clears; arrows move. Scroll the mouse wheel over a cell to pencil a small note (up counts up, down counts down); notes never count as clicks and vanish when you click that cell.",
     rules4:
-      "Undo or Ctrl+Z rolls back the last edited cell, grouping successive value changes on that cell, without reducing the click count. Redo or Ctrl+Shift+Z restores the whole cell edit. Verify checks filled cells against the solution and highlights only incorrect entries, without showing the correct values. These controls also work in fullscreen. Obvious hint frames in green a cell whose value follows directly from the visible board and explains the deduction; if some entries are wrong, it highlights them like Verify instead. Random hint reveals a random completely empty cell as a fixed blue-ringed clue, preserved by undo and checkpoints. Undo, redo, checkpoint restoration, solution verification, Obvious hint and Random hint permanently move the game and its saves to Hall of Shame. Unassisted results stay in Hall of Fame.",
+      "Undo or Ctrl+Z rolls back the last edited cell, grouping successive value changes on that cell, without reducing the click count. Redo or Ctrl+Shift+Z restores the whole cell edit. Verify checks filled cells against the solution and highlights only incorrect entries, without showing the correct values. These controls also work in fullscreen. Obvious hint frames in green a cell whose value follows directly from the visible board and explains the deduction; if some entries are wrong, it highlights them like Verify instead. Random hint reveals a random completely empty cell as a fixed blue-ringed clue, preserved by undo. Undo, redo, solution verification, Obvious hint and Random hint permanently move the game and its saves to Hall of Shame. Unassisted results stay in Hall of Fame.",
     rules5:
       "Large maps start with readable scrollable cells. Use Fit overview for orientation and Fullscreen map to just play.",
     closeHelp: "Close help",
@@ -352,9 +345,9 @@ export const en = {
     allDescription:
       "All completed games: pure and assisted games, with combined statistics for the selected filters.",
     assistedDescription:
-      "Assisted games: undo, checkpoint restoration, verification or solution help was used.",
+      "Assisted games: undo, verification or solution help was used.",
     pureDescription:
-      "Pure games: no undo, checkpoint restoration, verification or solution help. Older games are considered pure.",
+      "Pure games: no undo, verification or solution help. Older games are considered pure.",
     busy: "Loading/saving local data...",
     playerFilter: "Player filter",
     allPlayers: "All players",
@@ -712,17 +705,10 @@ export const fr: MessageSchema = {
     selectPrompt:
       "Sélectionnez une case pour voir sa région et saisir des valeurs.",
     rulesHelp: "Règles et raccourcis clavier",
-    cycleMode: "Changer la valeur au clic (gauche + / droit −)",
-    saveCheckpoint: "Placer un point de retour",
-    restoreCheckpoint: "Revenir au point de retour",
     completion:
       "Résultat enregistré · {time} de jeu · {entries} saisies · {wrong} saisies erronées.",
     sideHelp:
-      "Clic gauche/droit pour changer une valeur. La molette sur une case écrit une note, qui ne compte pas comme un clic. Les chiffres saisissent une valeur ; Suppr efface ; les flèches déplacent la sélection. Effacer les notes ne retire que les notes à la molette, pas les valeurs. Ctrl+Z annule la dernière case modifiée (les changements successifs sur une même case sont regroupés), sans réduire les clics ; Ctrl+Maj+Z rétablit. Vérifier signale les valeurs fausses sans révéler la solution. Indice évident encadre en vert une case qui se déduit directement du plateau et explique pourquoi. Indice au hasard verrouille une case vide au hasard avec sa bonne valeur, entourée de bleu. Annuler, Rétablir, revenir au point de retour, Vérifier, Indice évident et Indice au hasard marquent définitivement la partie et ses sauvegardes comme « avec aide ».",
-    confirmCheckpoint:
-      "Remplacer votre point de retour par ce plateau et ces notes ?",
-    confirmRestore:
-      "Revenir aux valeurs et notes du point de retour ? Le temps n'est pas remis à zéro. Vous pourrez annuler ce retour.",
+      "Clic gauche/droit pour changer une valeur. La molette sur une case écrit une note, qui ne compte pas comme un clic. Les chiffres saisissent une valeur ; Suppr efface ; les flèches déplacent la sélection. Effacer les notes ne retire que les notes à la molette, pas les valeurs. Ctrl+Z annule la dernière case modifiée (les changements successifs sur une même case sont regroupés), sans réduire les clics ; Ctrl+Maj+Z rétablit. Vérifier signale les valeurs fausses sans révéler la solution. Indice évident encadre en vert une case qui se déduit directement du plateau et explique pourquoi. Indice au hasard verrouille une case vide au hasard avec sa bonne valeur, entourée de bleu. Annuler, Rétablir, Vérifier, Indice évident et Indice au hasard marquent définitivement la partie et ses sauvegardes comme « avec aide ».",
     confirmRestart:
       "Recommencer cette même grille (nouvelle tentative) ? La tentative d'origine est conservée.",
     shameTimeTravel:
@@ -757,7 +743,7 @@ export const fr: MessageSchema = {
     rules3:
       "Clic gauche sur une case pour augmenter son nombre, clic droit pour le diminuer. Les chiffres du clavier saisissent aussi une valeur ; Suppr, Retour arrière ou 0 efface ; les flèches déplacent. Faites tourner la molette sur une case pour noter un petit chiffre au crayon (vers le haut pour monter, vers le bas pour descendre) ; les notes ne comptent jamais comme des clics et disparaissent quand vous cliquez sur la case.",
     rules4:
-      "Annuler ou Ctrl+Z revient sur la dernière case modifiée (les changements successifs sur cette case sont regroupés), sans réduire le nombre de clics. Rétablir ou Ctrl+Maj+Z refait la modification. Vérifier compare les cases remplies avec la solution et signale seulement les erreurs, sans montrer les bonnes valeurs. Ces commandes fonctionnent aussi en plein écran. Indice évident encadre en vert une case qui se déduit directement du plateau et explique le raisonnement ; s'il y a des erreurs, il les signale comme Vérifier. Indice au hasard révèle une case vide au hasard comme indice fixe entouré de bleu, conservé par l'annulation et les points de retour. Annuler, Rétablir, revenir au point de retour, Vérifier, Indice évident et Indice au hasard envoient définitivement la partie et ses sauvegardes au Mur de la honte. Les parties sans aide restent au Tableau d'honneur.",
+      "Annuler ou Ctrl+Z revient sur la dernière case modifiée (les changements successifs sur cette case sont regroupés), sans réduire le nombre de clics. Rétablir ou Ctrl+Maj+Z refait la modification. Vérifier compare les cases remplies avec la solution et signale seulement les erreurs, sans montrer les bonnes valeurs. Ces commandes fonctionnent aussi en plein écran. Indice évident encadre en vert une case qui se déduit directement du plateau et explique le raisonnement ; s'il y a des erreurs, il les signale comme Vérifier. Indice au hasard révèle une case vide au hasard comme indice fixe entouré de bleu, conservé par l'annulation. Annuler, Rétablir, Vérifier, Indice évident et Indice au hasard envoient définitivement la partie et ses sauvegardes au Mur de la honte. Les parties sans aide restent au Tableau d'honneur.",
     rules5:
       "Les grandes cartes s'affichent avec des cases lisibles et défilantes. Utilisez Vue d'ensemble pour vous repérer et Plein écran pour jouer confortablement.",
     closeHelp: "Fermer l'aide",
@@ -817,9 +803,9 @@ export const fr: MessageSchema = {
     allDescription:
       "Toutes les parties terminées, avec et sans aide, avec des statistiques combinées pour les filtres choisis.",
     assistedDescription:
-      "Parties avec aide : annulation, retour au point de retour, vérification ou indice utilisés.",
+      "Parties avec aide : annulation, vérification ou indice utilisés.",
     pureDescription:
-      "Parties sans aide : ni annulation, ni retour au point de retour, ni vérification, ni indice. Les anciennes parties sont considérées sans aide.",
+      "Parties sans aide : ni annulation, ni vérification, ni indice. Les anciennes parties sont considérées sans aide.",
     busy: "Chargement/enregistrement des données locales...",
     playerFilter: "Filtre joueur",
     allPlayers: "Tous les joueurs",

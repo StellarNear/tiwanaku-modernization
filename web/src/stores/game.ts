@@ -169,7 +169,6 @@ export const useGameStore = defineStore("game", () => {
   const saving = ref(false);
   const cancelling = ref(false);
   const noteMode = ref(false);
-  const cycleMode = ref(true);
   const playVisible = ref(false);
   const pauseRequested = ref(false);
   const outcomeUnknown = ref(false);
@@ -888,7 +887,6 @@ export const useGameStore = defineStore("game", () => {
     maxEntry,
     editable,
     noteMode,
-    cycleMode,
     playVisible,
     elapsedMillis,
     outcomeUnknown,

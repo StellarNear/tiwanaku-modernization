@@ -25,7 +25,6 @@ async function openGame(
   request: APIRequestContext,
   columns = 3,
   rows = 3,
-  clickCycle = false,
   shape = "SQUARE",
 ) {
   const bootstrap = bootstrapSchema.parse(
@@ -86,10 +85,6 @@ async function openGame(
     page.locator(shape === "SQUARE" ? ".cell" : ".poly-cell"),
   ).toHaveCount(columns * rows);
   await expect(page.locator(".board-meta")).toContainText("READY");
-  const clickCycleToggle = page.getByLabel("Click to change cycle", {
-    exact: false,
-  });
-  if (!clickCycle) await clickCycleToggle.uncheck();
   return { board, headers, editorSessionId };
 }
 
@@ -113,7 +108,7 @@ test("manual and current saves restore the board, notes and player", async ({
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).not.toBeVisible();
-  await valueCell.click();
+  await valueCell.focus();
   await page.keyboard.press("1");
   await expect(valueCell.locator(".cell-value")).toHaveText("1");
   await page
@@ -223,7 +218,7 @@ test("left/right board clicks cycle values and count clicks in the HUD", async (
   page,
   request,
 }) => {
-  const { board } = await openGame(page, request, 3, 3, true);
+  const { board } = await openGame(page, request, 3, 3);
   const cell = board.givens.indexOf(0);
   const target = page.locator(".cell").nth(cell);
   const regionId = board.regionIds[cell];
@@ -286,10 +281,6 @@ test("wheel notes, cycling, history, pause/reload and replay are persisted", asy
   await expect(
     page.getByRole("button", { name: "Show candidates", exact: true }),
   ).toHaveCount(0);
-  await page
-    .getByRole("button", { name: "Save checkpoint", exact: true })
-    .click();
-  await page.getByLabel("Click to change cycle", { exact: false }).check();
   await page.locator(".cell").nth(cell).click();
   await expect(page.locator(".board-meta")).toContainText("PLAYING");
   await expect(page.locator(".cell").nth(cell)).toHaveText("1");
@@ -300,11 +291,6 @@ test("wheel notes, cycling, history, pause/reload and replay are persisted", asy
   await page.getByRole("button", { name: "Redo", exact: true }).click();
   await expect(page.locator(".cell").nth(cell)).toHaveText("1");
   await page.locator(".cell").nth(cell).click({ button: "right" });
-  await expect(page.locator(".cell").nth(cell)).toHaveText("");
-  page.once("dialog", (dialog) => dialog.accept());
-  await page
-    .getByRole("button", { name: "Restore checkpoint", exact: true })
-    .click();
   await expect(page.locator(".cell").nth(cell)).toHaveText("");
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await expect(page.locator(".board-meta")).toContainText("SUSPENDED");
@@ -352,7 +338,7 @@ test("fullscreen undo groups cell edits and the minute clock runs while paused",
   request,
 }) => {
   await page.clock.install({ time: new Date(2026, 10, 26, 12, 34) });
-  const { board } = await openGame(page, request, 3, 3, true);
+  const { board } = await openGame(page, request, 3, 3);
   const cell = board.givens.findIndex(
     (value, index) =>
       value === 0 &&
@@ -427,7 +413,7 @@ test("fullscreen has a single compact toolbar without zoom or overview controls"
   request,
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await openGame(page, request, 7, 5, false, "PENTAGON_CORNERS");
+  await openGame(page, request, 7, 5, "PENTAGON_CORNERS");
   await page
     .getByRole("button", { name: "Fullscreen map", exact: true })
     .click();
@@ -533,7 +519,6 @@ for (const shape of ["SQUARE", "HEXAGON"]) {
       request,
       2,
       1,
-      false,
       shape,
     );
     const cell = board.givens.indexOf(0);
@@ -551,7 +536,7 @@ for (const shape of ["SQUARE", "HEXAGON"]) {
         .getByRole("status")
         .filter({ hasText: "All entered values are correct." }),
     ).toBeVisible();
-    await target.click();
+    await target.focus();
     await page.keyboard.press(String(board.givens[1 - cell]));
     await verify.click();
     const outline = page.locator(
@@ -578,7 +563,7 @@ for (const shape of ["SQUARE", "HEXAGON"]) {
     );
     expect(checked.progress.reveals).toBe(0);
     expect(checked.progress.candidates).toEqual([]);
-    await target.click();
+    await target.focus();
     await page.keyboard.press("Delete");
     await expect(outline).toHaveCount(0);
     await verify.click();
@@ -596,7 +581,7 @@ for (const shape of ["SQUARE", "HEXAGON"]) {
     page,
     request,
   }) => {
-    const { board } = await openGame(page, request, 7, 5, false, shape);
+    const { board } = await openGame(page, request, 7, 5, shape);
     const cells = page.locator(shape === "SQUARE" ? ".cell" : ".poly-cell");
     const editable = board.givens.flatMap((value, cell) =>
       value === 0 ? [cell] : [],
@@ -605,18 +590,12 @@ for (const shape of ["SQUARE", "HEXAGON"]) {
     await cells.nth(editable[0]).hover();
     await page.mouse.wheel(0, -100);
     await expect(page.locator(".wheel-note")).toHaveText("1");
-    await cells.nth(editable[1]).click();
+    await cells.nth(editable[1]).focus();
     await page.keyboard.press("1");
     await expect(cells.nth(editable[1])).toHaveAttribute(
       "aria-label",
       /value 1/,
     );
-    await page
-      .getByRole("button", { name: "Save checkpoint", exact: true })
-      .click();
-    await expect(
-      page.getByRole("button", { name: "Restore checkpoint", exact: true }),
-    ).toBeEnabled();
     await page
       .getByRole("button", { name: "Fullscreen map", exact: true })
       .click();
@@ -639,10 +618,6 @@ for (const shape of ["SQUARE", "HEXAGON"]) {
     await expect(hint).toHaveText(value!);
     await sheet
       .getByRole("button", { name: "Exit fullscreen", exact: true })
-      .click();
-    page.once("dialog", (dialog) => dialog.accept());
-    await page
-      .getByRole("button", { name: "Restore checkpoint", exact: true })
       .click();
     await expect(hint).toHaveText(value!);
     await page.getByRole("button", { name: "Save game", exact: true }).click();
@@ -673,7 +648,7 @@ test("obvious shows wrong entries first, then frames a deducible cell in green w
   const { board } = await openGame(page, request, 2, 1);
   const empty = board.givens.indexOf(0);
   const cell = page.locator(".cell").nth(empty);
-  await cell.click();
+  await cell.focus();
   await page.keyboard.press(String(board.givens[1 - empty]));
   await page.getByRole("button", { name: "Obvious hint", exact: true }).click();
   await expect(cell).toHaveClass(/conflict/);
@@ -699,7 +674,7 @@ test("hint victories go only to Hall of Shame while pure victories stay in Hall 
 }) => {
   const { board: pure } = await openGame(page, request, 2, 1);
   const empty = pure.givens.indexOf(0);
-  await page.locator(".cell").nth(empty).click();
+  await page.locator(".cell").nth(empty).focus();
   await page.keyboard.press(String(3 - pure.givens[1 - empty]));
   await expect(
     page.getByRole("dialog", { name: "Well played!" }),
@@ -797,7 +772,7 @@ test("hiding or blurring the browser keeps play and elapsed time running", async
 }) => {
   const { board } = await openGame(page, request);
   const cell = board.givens.indexOf(0);
-  await page.locator(".cell").nth(cell).click();
+  await page.locator(".cell").nth(cell).focus();
   await page.keyboard.press("1");
   await expect(page.locator(".board-meta")).toContainText("PLAYING");
   const pauseRequests: string[] = [];
@@ -838,7 +813,7 @@ for (const shape of ["PENTAGON", "TRIANGLE", "HEXAGON"]) {
     page,
     request,
   }) => {
-    const { board } = await openGame(page, request, 3, 3, false, shape);
+    const { board } = await openGame(page, request, 3, 3, shape);
     const notes = Object.fromEntries(
       board.givens.flatMap((value, cell) => (value === 0 ? [[cell, 1]] : [])),
     );
@@ -953,7 +928,7 @@ for (const committed of [false, true]) {
       },
       { times: 1 },
     );
-    await page.locator(".cell").nth(cell).click();
+    await page.locator(".cell").nth(cell).focus();
     await page.keyboard.press(String(answer));
     await expect(
       page.getByText("SERVER DISCONNECTED", { exact: true }),
@@ -997,7 +972,7 @@ test("touch taps cycle values to complete a real Java puzzle", async ({
   });
   const page = await context.newPage();
   try {
-    const { board } = await openGame(page, request, 2, 1, true);
+    const { board } = await openGame(page, request, 2, 1);
     const cell = board.givens.indexOf(0);
     const answer = board.givens[1 - cell] === 1 ? 2 : 1;
     const target = page.locator(".cell").nth(cell);
@@ -1087,7 +1062,7 @@ test("a won hexagon game is recorded with its tile shape on the leaderboard", as
   page,
   request,
 }) => {
-  const { board } = await openGame(page, request, 2, 1, true, "HEXAGON");
+  const { board } = await openGame(page, request, 2, 1, "HEXAGON");
   expect(board.cellPolygons).toHaveLength(2);
   expect(board.puzzleSettings?.shape).toBe("HEXAGON");
   const cell = board.givens.indexOf(0);
