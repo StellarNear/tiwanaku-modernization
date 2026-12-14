@@ -256,9 +256,9 @@ export const useGameStore = defineStore("game", () => {
       const snapshot = await request(bootstrap.value, path, attemptSchema, {
         method: "POST",
         body,
-        // A shared board can spend five seconds verifying uniqueness.
+        // A shared board can spend up to 30 seconds verifying uniqueness on a slow tablet.
         signal:
-          path === "/api/v1/attempts" ? AbortSignal.timeout(15_000) : undefined,
+          path === "/api/v1/attempts" ? AbortSignal.timeout(45_000) : undefined,
       });
       clearUncertain();
       return snapshot;

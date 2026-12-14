@@ -1,4 +1,4 @@
-# Tiwanaku 2.0.0
+# Tiwanaku 2.1.0
 
 Tiwanaku is a local Java 25 game with a Vue 3 interface served at
 `http://localhost:8080`. The browser UI is bundled into the application JAR;

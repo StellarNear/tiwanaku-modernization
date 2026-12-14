@@ -99,8 +99,9 @@ public final class AttemptService {
                 : original == null ? generated.puzzle() : loadPuzzle(original.puzzleId()).definition();
         int[] solution;
         if (shared != null) {
+            // The node budget is the real bound; the generous deadline keeps slow tablets from rejecting valid codes.
             var solved = new ExactCoverSolver().solve(puzzle,
-                    new SolverOptions(4_000_000, Duration.ofSeconds(5), 0, new CancellationToken()));
+                    new SolverOptions(4_000_000, Duration.ofSeconds(30), 0, new CancellationToken()));
             if (solved.status() != UniquenessStatus.PROVEN_UNIQUE)
                 throw ApiException.badRequest("Puzzle code must have one verified solution; invalid board or verification budget exceeded");
             solution = solved.solutions().getFirst();
