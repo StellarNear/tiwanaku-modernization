@@ -1,5 +1,7 @@
+import java.io.Console;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -9,7 +11,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.Key;
+import java.security.KeyStore;
 import java.security.MessageDigest;
+import java.security.cert.Certificate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -31,7 +36,8 @@ import java.util.zip.ZipOutputStream;
  * <p>The APK embeds an Android (aarch64) Java runtime made with jlink from the Termux OpenJDK
  * packages, starts the unchanged game JAR on 127.0.0.1 and shows it in a WebView. Downloads
  * (Android build tools, platform, Termux packages) are checksum-verified and cached in
- * %LOCALAPPDATA%\TiwanakuAndroidBuild, together with the signing key that updates require.
+ * %LOCALAPPDATA%\TiwanakuAndroidBuild. The signing key, which updates require, is committed in
+ * packaging/android protected by a password typed at build time ({@code --protect-key} sets it).
  */
 public final class BuildApk {
     private static final int MIN_SDK = 29;
@@ -52,6 +58,17 @@ public final class BuildApk {
             "java.sql", "java.transaction.xa", "java.xml", "jdk.crypto.ec", "jdk.management",
             "jdk.unsupported", "jdk.zipfs", "jdk.charsets", "jdk.localedata", "jdk.net");
 
+    /** Committed: protected by its password, which is never stored in the repository. */
+    private static final String COMMITTED_KEYSTORE = "packaging/android/tiwanaku-release.keystore";
+    /** Where the first builds created the key, before it could be committed. */
+    private static final String CACHED_KEYSTORE = "tiwanaku-release.keystore";
+    private static final String KEY_ALIAS = "tiwanaku";
+    private static final String PASS_ENV = "TIWANAKU_KEYSTORE_PASS";
+    /** Hands the password to keytool and apksigner without putting it on their command line. */
+    private static final String SECRET_ENV = "TIWANAKU_SIGNING_SECRET";
+    private static final int MIN_PASSWORD = 8;
+    private static final int PBE_ITERATIONS = 600_000;
+
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NORMAL).build();
     private static final Path JDK_BIN = Path.of(System.getProperty("java.home"), "bin");
@@ -61,13 +78,20 @@ public final class BuildApk {
 
     public static void main(String[] args) throws Exception {
         Path repo = Path.of("").toAbsolutePath();
+        Path cache = cacheDirectory();
+        if (List.of(args).equals(List.of("--protect-key"))) {
+            protectKey(repo, cache);
+            return;
+        }
+        if (args.length > 0) fail("Usage: java packaging/android/BuildApk.java [--protect-key]");
         Path jar = repo.resolve("server/target/tiwanaku.jar");
         Path app = repo.resolve("packaging/android");
         if (!Files.isRegularFile(jar)) fail("Game JAR not found: " + jar + " (run build-fast.cmd first).");
         for (String tool : List.of("jlink", "javac", "keytool")) {
             if (!Files.exists(tool(tool))) fail(tool + " not found in " + JDK_BIN + " (a full JDK 25 is required).");
         }
-        Path cache = cacheDirectory();
+        // Asked first, so a wrong password fails before the long build.
+        Signing signing = signing(repo, cache);
         Path work = repo.resolve("server/target/android-apk");
         deleteRecursively(work);
         Files.createDirectories(work);
@@ -160,23 +184,127 @@ public final class BuildApk {
         Path aligned = work.resolve("aligned.apk");
         run(work, zipalign.toString(), "-f", "-p", "4", unsigned.toString(), aligned.toString());
 
-        System.out.println("[7/7] Signing");
-        Path keystore = Path.of(env("TIWANAKU_KEYSTORE", cache.resolve("tiwanaku-release.keystore").toString()));
-        String password = env("TIWANAKU_KEYSTORE_PASS", "tiwanaku-local");
-        if (!Files.exists(keystore)) {
-            System.out.println("    New signing key: " + keystore + " (keep it: updates must be signed with the same key)");
-            run(work, tool("keytool").toString(), "-genkeypair", "-keystore", keystore.toString(),
-                    "-storepass", password, "-keypass", password, "-alias", "tiwanaku", "-keyalg", "RSA",
-                    "-keysize", "3072", "-validity", "36500", "-dname", "CN=Tiwanaku");
-        }
+        System.out.println("[7/7] Signing with " + signing.keystore());
         Path output = repo.resolve("dist/Tiwanaku.apk");
         Files.createDirectories(output.getParent());
-        run(work, tool("java").toString(), "-jar", apksigner.toString(), "sign", "--ks", keystore.toString(),
-                "--ks-pass", "pass:" + password, "--ks-key-alias", "tiwanaku", "--out", output.toString(),
-                aligned.toString());
+        run(work, Map.of(SECRET_ENV, new String(signing.password())),
+                List.of(tool("java").toString(), "-jar", apksigner.toString(), "sign",
+                        "--ks", signing.keystore().toString(), "--ks-pass", "env:" + SECRET_ENV,
+                        "--ks-key-alias", KEY_ALIAS, "--out", output.toString(), aligned.toString()));
         run(work, tool("java").toString(), "-jar", apksigner.toString(), "verify", output.toString());
         Files.deleteIfExists(repo.resolve("dist/Tiwanaku.apk.idsig"));
         System.out.printf("Done: %s (%d MB, version %s)%n", output, Files.size(output) >> 20, versionName);
+    }
+
+    // ---------------------------------------------------------------- Signing key
+
+    private record Signing(Path keystore, char[] password) {
+    }
+
+    /**
+     * The committed, password-protected key comes first, so every machine signs with the same key
+     * and Android accepts each new APK as an update. Otherwise the key cached by earlier builds is
+     * used, or a new key is created at the committed location.
+     */
+    private static Signing signing(Path repo, Path cache) throws Exception {
+        Path committed = repo.resolve(COMMITTED_KEYSTORE);
+        Path cached = cache.resolve(CACHED_KEYSTORE);
+        Path keystore = Path.of(env("TIWANAKU_KEYSTORE",
+                (Files.exists(committed) || !Files.exists(cached) ? committed : cached).toString()));
+        if (!Files.exists(keystore)) {
+            System.out.println("No signing key yet: creating " + keystore);
+            System.out.println("Commit it, and keep its password safe: updates must be signed with this key.");
+            char[] password = newPassword(PASS_ENV, "New signing key password");
+            Files.createDirectories(keystore.toAbsolutePath().getParent());
+            run(repo, Map.of(SECRET_ENV, new String(password)), List.of(tool("keytool").toString(),
+                    "-J-Dkeystore.pkcs12.keyPbeIterationCount=" + PBE_ITERATIONS,
+                    "-J-Dkeystore.pkcs12.macIterationCount=" + PBE_ITERATIONS,
+                    "-J-Dkeystore.pkcs12.certProtectionAlgorithm=NONE",
+                    "-genkeypair", "-keystore", keystore.toString(), "-storetype", "PKCS12",
+                    "-storepass:env", SECRET_ENV, "-keypass:env", SECRET_ENV, "-alias", KEY_ALIAS,
+                    "-keyalg", "RSA", "-keysize", "3072", "-validity", "36500", "-dname", "CN=Tiwanaku"));
+            return new Signing(keystore, password);
+        }
+        if (keystore.equals(cached)) {
+            System.out.println("Signing key " + cached + " is only on this machine:");
+            System.out.println("run build-apk.cmd --protect-key to protect it with a password and commit it.");
+        }
+        char[] password = password(PASS_ENV, "Signing key password (" + keystore.getFileName() + "): ");
+        loadKeyStore(keystore, password);
+        return new Signing(keystore, password);
+    }
+
+    /** Re-encrypts the same key (so installed apps still accept updates) with a new password, ready to commit. */
+    private static void protectKey(Path repo, Path cache) throws Exception {
+        Path committed = repo.resolve(COMMITTED_KEYSTORE);
+        Path source = Path.of(env("TIWANAKU_KEYSTORE",
+                (Files.exists(committed) ? committed : cache.resolve(CACHED_KEYSTORE)).toString()));
+        if (!Files.exists(source)) fail("No signing key found at " + source + ": build-apk.cmd creates one.");
+        System.out.println("Key: " + source);
+        char[] oldPassword = password("TIWANAKU_KEYSTORE_OLD_PASS", "Current password: ");
+        KeyStore in = loadKeyStore(source, oldPassword);
+        Key key = in.getKey(KEY_ALIAS, oldPassword);
+        Certificate[] chain = in.getCertificateChain(KEY_ALIAS);
+        if (key == null || chain == null) fail("No '" + KEY_ALIAS + "' key in " + source);
+
+        char[] newPassword = newPassword(PASS_ENV, "New password");
+        // Each guess of the password must cost as much as possible; the stored file records these counts.
+        System.setProperty("keystore.pkcs12.keyProtectionAlgorithm", "PBEWithHmacSHA256AndAES_256");
+        System.setProperty("keystore.pkcs12.keyPbeIterationCount", String.valueOf(PBE_ITERATIONS));
+        System.setProperty("keystore.pkcs12.macAlgorithm", "HmacPBESHA256");
+        System.setProperty("keystore.pkcs12.macIterationCount", String.valueOf(PBE_ITERATIONS));
+        // The certificate is public; encrypting it with fewer iterations would only offer a faster way to test guesses.
+        System.setProperty("keystore.pkcs12.certProtectionAlgorithm", "NONE");
+        KeyStore out = KeyStore.getInstance("PKCS12");
+        out.load(null, null);
+        out.setKeyEntry(KEY_ALIAS, key, newPassword, chain);
+        Files.createDirectories(committed.getParent());
+        Path temporary = committed.resolveSibling(committed.getFileName() + ".tmp");
+        try (OutputStream file = Files.newOutputStream(temporary)) {
+            out.store(file, newPassword);
+        }
+        KeyStore check = loadKeyStore(temporary, newPassword);
+        if (!check.getCertificate(KEY_ALIAS).equals(chain[0])
+                || !java.util.Arrays.equals(check.getKey(KEY_ALIAS, newPassword).getEncoded(), key.getEncoded())) {
+            Files.delete(temporary);
+            fail("The re-encrypted key does not match the original one.");
+        }
+        Files.move(temporary, committed, StandardCopyOption.REPLACE_EXISTING);
+        System.out.println("Same key, now protected by the new password: " + committed);
+        System.out.println("Certificate SHA-256: " + HexFormat.ofDelimiter(":").withUpperCase()
+                .formatHex(MessageDigest.getInstance("SHA-256").digest(chain[0].getEncoded())));
+        System.out.println("Commit this file. Keep the password in a password manager: without it, no update can be built.");
+    }
+
+    private static KeyStore loadKeyStore(Path file, char[] password) throws Exception {
+        KeyStore store = KeyStore.getInstance("PKCS12");
+        try (InputStream in = Files.newInputStream(file)) {
+            store.load(in, password);
+        } catch (IOException wrong) {
+            fail("Cannot open " + file + ": wrong password? (" + wrong.getMessage() + ")");
+        }
+        return store;
+    }
+
+    /** From the environment variable when set (scripts), otherwise typed in the terminal without echo. */
+    private static char[] password(String variable, String prompt) {
+        String fromEnvironment = System.getenv(variable);
+        if (fromEnvironment != null && !fromEnvironment.isEmpty()) return fromEnvironment.toCharArray();
+        Console console = System.console();
+        if (console == null) fail("No terminal to type the password in: set " + variable + ".");
+        char[] typed = console.readPassword("%s", prompt);
+        if (typed == null || typed.length == 0) fail("No password typed.");
+        return typed;
+    }
+
+    private static char[] newPassword(String variable, String label) {
+        char[] password = password(variable, label + " (" + MIN_PASSWORD + "+ characters): ");
+        if (password.length < MIN_PASSWORD) fail("The password needs at least " + MIN_PASSWORD + " characters.");
+        if (System.getenv(variable) == null || System.getenv(variable).isEmpty()) {
+            char[] again = System.console().readPassword("Type it again: ");
+            if (!java.util.Arrays.equals(password, again)) fail("The two passwords differ.");
+        }
+        return password;
     }
 
     // ---------------------------------------------------------------- Downloads
@@ -392,16 +520,24 @@ public final class BuildApk {
     }
 
     private static void run(Path directory, List<String> command) throws IOException, InterruptedException {
-        int exit = start(directory, command);
+        run(directory, Map.of(), command);
+    }
+
+    /** Secrets go through {@code environment}, never the command line that other processes can read. */
+    private static void run(Path directory, Map<String, String> environment, List<String> command)
+            throws IOException, InterruptedException {
+        int exit = start(directory, environment, command);
         if (exit != 0) fail("Command failed (" + exit + "): " + String.join(" ", command));
     }
 
     private static void runIgnoringExit(Path directory, String... command) throws IOException, InterruptedException {
-        start(directory, List.of(command));
+        start(directory, Map.of(), List.of(command));
     }
 
-    private static int start(Path directory, List<String> command) throws IOException, InterruptedException {
+    private static int start(Path directory, Map<String, String> environment, List<String> command)
+            throws IOException, InterruptedException {
         ProcessBuilder builder = new ProcessBuilder(command).directory(directory.toFile()).redirectErrorStream(true);
+        builder.environment().putAll(environment);
         Process process = builder.start();
         try (InputStream in = process.getInputStream()) {
             String output = new String(in.readAllBytes(), StandardCharsets.UTF_8);

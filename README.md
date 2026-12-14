@@ -110,12 +110,22 @@ longer (up to a minute); later launches only start the server. If the game
 cannot start, the error and its log are shown on screen and copied to
 Downloads as `tiwanaku-journal-*.txt`.
 
-The APK is signed with a key created on the first build,
-`%LOCALAPPDATA%\TiwanakuAndroidBuild\tiwanaku-release.keystore`. Keep it:
-Android only installs an update over an existing install when it is signed with
-the same key (otherwise uninstall first, which deletes the tablet's saves).
-`TIWANAKU_KEYSTORE` and `TIWANAKU_KEYSTORE_PASS` select another key, and
-`TIWANAKU_ANDROID_CACHE` another cache directory.
+The APK must always be signed with the same key: Android only installs an
+update over an existing install when it is (otherwise uninstall first, which
+deletes the tablet's saves). That key is committed as
+`packaging\android\tiwanaku-release.keystore`, encrypted with a password
+(PKCS12, AES-256, PBKDF2 with 600,000 iterations) that is never stored in the
+repository: `build-apk.cmd` asks for it in the terminal, or reads it from
+`TIWANAKU_KEYSTORE_PASS`. Use a password of at least 8 characters and keep it in a
+password manager; without it, no update can be built.
+
+`build-apk.cmd --protect-key` sets a new password on the existing key (the same
+key, so installed apps keep accepting updates) and writes it to
+`packaging\android\tiwanaku-release.keystore`, ready to commit. It also
+migrates the key that earlier builds created in
+`%LOCALAPPDATA%\TiwanakuAndroidBuild` (password `tiwanaku-local`). When no key
+exists at all, the build creates a new one there. `TIWANAKU_KEYSTORE` selects
+another key file, and `TIWANAKU_ANDROID_CACHE` another cache directory.
 
 ## Language
 
