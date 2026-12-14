@@ -1,8 +1,42 @@
 import { describe, expect, it } from "vitest";
-import { archiveSchema, historyEntrySchema, settingsSchema } from "./dataApi";
+import {
+  archiveSchema,
+  historyEntrySchema,
+  settingsSchema,
+  unfinishedGamesSchema,
+} from "./dataApi";
 import { difficulties } from "./api";
 
 describe("durable data contracts", () => {
+  it("validates unfinished progress without accepting accuracy or solution fields", () => {
+    const game = {
+      gameId: crypto.randomUUID(),
+      attemptId: crypto.randomUUID(),
+      playerTag: "ABC",
+      updatedMillis: 1000,
+      elapsedMillis: 5000,
+      columns: 3,
+      rows: 1,
+      difficulty: null,
+      shape: "SQUARE",
+      initialClueCount: 1,
+      filledCells: 1,
+      editableCells: 2,
+      shareCode: "TW1.payload.checksum",
+    };
+    expect(unfinishedGamesSchema.parse([game])).toEqual([game]);
+    for (const patch of [
+      { filledCells: 3 },
+      { editableCells: 1 },
+      { legacyAccuracy: 90 },
+      { wrongEntryCount: 1 },
+      { solution: [1, 2, 3] },
+    ]) {
+      expect(
+        unfinishedGamesSchema.safeParse([{ ...game, ...patch }]).success,
+      ).toBe(false);
+    }
+  });
   it("preserves unknown legacy fields rather than synthesizing entry accuracy or settings", () => {
     const legacy = {
       recordId: crypto.randomUUID(),

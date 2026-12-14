@@ -25,6 +25,8 @@ export const settingsSnapshotSchema = z.strictObject({
 });
 export type LocalSettings = z.infer<typeof settingsSchema>;
 export const historyEntrySchema = z.strictObject({
+  initialClueCount: integer.max(240).nullable().optional(),
+  shareCode: z.string().min(1).max(8192).nullable().optional(),
   recordId: z.uuid(),
   attemptId: z.uuid().nullable(),
   mapSize: z.string().min(1).max(64),
@@ -65,6 +67,35 @@ export const historyEntrySchema = z.strictObject({
     .nullable(),
 });
 export type HistoryEntry = z.infer<typeof historyEntrySchema>;
+export const unfinishedGameSchema = z
+  .strictObject({
+    gameId: z.uuid(),
+    attemptId: z.uuid(),
+    playerTag: z.string().nullable(),
+    updatedMillis: integer,
+    elapsedMillis: integer.nullable(),
+    columns: integer.min(1).max(240),
+    rows: integer.min(1).max(240),
+    difficulty: difficultySchema.nullable(),
+    shape: tileShapeSchema,
+    initialClueCount: integer.max(240),
+    filledCells: integer.max(240),
+    editableCells: integer.max(240),
+    shareCode: z.string().min(1).max(8192),
+  })
+  .refine(
+    (game) =>
+      game.columns * game.rows <= 240 &&
+      game.initialClueCount + game.editableCells === game.columns * game.rows &&
+      game.filledCells <= game.editableCells,
+    "Invalid unfinished game progress",
+  );
+export type UnfinishedGame = z.infer<typeof unfinishedGameSchema>;
+export const unfinishedGamesSchema = z.array(unfinishedGameSchema).max(10_000);
+export const deletedUnfinishedSchema = z.strictObject({
+  deletedAttemptIds: z.array(z.uuid()),
+  entries: unfinishedGamesSchema,
+});
 export const historySchema = z.strictObject({
   entries: z.array(historyEntrySchema).max(10_000),
   summary: z.strictObject({

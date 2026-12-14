@@ -1,5 +1,7 @@
 package com.apogames.tiwanaku.server;
 
+import com.apogames.tiwanaku.engine.PuzzleDefinition;
+import com.apogames.tiwanaku.engine.TileShape;
 import jakarta.validation.Validator;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -101,13 +103,28 @@ public final class HistoryService {
 
     private List<HistoryEntry> all() {
         List<HistoryEntry> entries = jdbc.query("""
-                SELECT h.*, (h.assisted OR g.game_id IS NOT NULL) AS game_assisted
+                SELECT h.*, (h.assisted OR g.game_id IS NOT NULL) AS game_assisted,
+                       p.columns_count,p.rows_count,p.region_ids,p.givens,p.generation_json
                 FROM history_entries h LEFT JOIN attempts a ON a.attempt_id=h.attempt_id
+                LEFT JOIN puzzles p ON p.puzzle_id=a.puzzle_id
                 LEFT JOIN assisted_games g ON g.game_id=COALESCE(a.game_id,a.attempt_id)
                 WHERE h.deleted=FALSE ORDER BY h.record_id FETCH FIRST 10001 ROWS ONLY
                 """,
                 (rs, row) -> {
                     GameProgress progress = rs.getString("progress_json") == null ? null : json.read(rs.getString("progress_json"), GameProgress.class);
+                    Integer clues = rs.getObject("initial_clue_count", Integer.class);
+                    String code = rs.getString("share_code");
+                    String metadata = rs.getString("puzzle_settings_json") == null
+                            ? rs.getString("generation_json") : rs.getString("puzzle_settings_json");
+                    var settings = metadata == null ? null : json.read(metadata, HistoryEntry.PuzzleSettings.class);
+                    if (rs.getString("givens") != null && (clues == null || code == null)) {
+                        var puzzle = new PuzzleDefinition(
+                                TileShape.parse(settings == null ? null : settings.shape()),
+                                rs.getInt("columns_count"), rs.getInt("rows_count"),
+                                json.read(rs.getString("region_ids"), int[].class), json.read(rs.getString("givens"), int[].class));
+                        clues = PuzzleCode.clueCount(puzzle);
+                        code = PuzzleCode.encode(puzzle, settings, json);
+                    }
                     return new HistoryEntry(rs.getString("record_id"),
                             rs.getString("source_attempt_id") == null ? rs.getString("attempt_id") : rs.getString("source_attempt_id"), rs.getString("map_size"),
                             rs.getObject("completed_millis", Long.class),
@@ -117,8 +134,8 @@ public final class HistoryService {
                             rs.getObject("total_miss_clicks", Long.class),
                             progress == null ? null : new HistoryEntry.Assistance(progress.wrongEntryCount, progress.candidateRequests,
                                     progress.explanationRequests, progress.reveals, progress.continuousConflictsUsed, progress.replay),
-                            rs.getString("puzzle_settings_json") == null ? null : json.read(rs.getString("puzzle_settings_json"), HistoryEntry.PuzzleSettings.class),
-                            rs.getBoolean("game_assisted"));
+                            settings,
+                            rs.getBoolean("game_assisted"), clues, code);
                 });
         if (entries.size() > 10_000) throw ApiException.conflict("History exceeds the 10000-record management/export limit; preserve a physical backup.");
         return entries;
@@ -189,12 +206,14 @@ public final class HistoryService {
                 }
                 jdbc.update("""
                         INSERT INTO history_entries(record_id,source_attempt_id,map_size,completed_millis,elapsed_millis,player_tag,
-                        scoring_version,value_entries,legacy_accuracy,total_clicks,total_miss_clicks,progress_json,puzzle_settings_json,assisted)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        scoring_version,value_entries,legacy_accuracy,total_clicks,total_miss_clicks,progress_json,puzzle_settings_json,assisted,
+                        initial_clue_count,share_code)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                         """, entry.recordId(), entry.attemptId(), entry.mapSize(), entry.completedMillis(), entry.elapsedMillis(), entry.playerTag(),
                         entry.scoringVersion(), entry.valueEntries(), entry.legacyAccuracy(), entry.totalClicks(), entry.totalMissClicks(),
                         progress == null ? null : json.write(progress),
-                        entry.puzzleSettings() == null ? null : json.write(entry.puzzleSettings()), entry.assisted());
+                        entry.puzzleSettings() == null ? null : json.write(entry.puzzleSettings()), entry.assisted(),
+                        entry.initialClueCount(), entry.shareCode());
                 imported++;
             }
             if (restoreSettings) {
@@ -241,7 +260,8 @@ public final class HistoryService {
             if (entry.totalMissClicks() != null && (entry.totalClicks() == null || entry.totalMissClicks() > entry.totalClicks()))
                 throw ApiException.badRequest("Invalid legacy click counters");
             if ("legacy-clicks-v1".equals(entry.scoringVersion())
-                    && (entry.legacyAccuracy() == null || entry.assistance() != null || entry.valueEntries() != null || entry.puzzleSettings() != null))
+                    && (entry.legacyAccuracy() == null || entry.assistance() == null
+                    && (entry.valueEntries() != null || entry.puzzleSettings() != null)))
                 throw ApiException.badRequest("Legacy scoring fields are inconsistent");
             if ("direct-entry-v1".equals(entry.scoringVersion())
                     && (entry.assistance() == null || entry.elapsedMillis() == null || entry.valueEntries() == null))
@@ -249,7 +269,7 @@ public final class HistoryService {
             if ("unrecorded-v0".equals(entry.scoringVersion()) && entry.assistance() != null)
                 throw ApiException.badRequest("Unrecorded results cannot claim direct-entry assistance");
             if (!"legacy-clicks-v1".equals(entry.scoringVersion())
-                    && (entry.legacyAccuracy() != null || entry.totalClicks() != null || entry.totalMissClicks() != null))
+                    && entry.legacyAccuracy() != null)
                 throw ApiException.badRequest("Direct-entry results cannot contain legacy percentages");
             if (entry.assistance() != null && (entry.elapsedMillis() == null
                     || entry.assistance().wrongEntries() == null || entry.assistance().wrongEntries() < 0
@@ -259,8 +279,24 @@ public final class HistoryService {
                     || entry.assistance().replay() == null
                     || entry.assistance().candidates() < 0 || entry.assistance().explanations() < 0 || entry.assistance().reveals() < 0))
                 throw ApiException.badRequest("Invalid assistance metadata");
-            var puzzle = entry.puzzleSettings();
-            if (puzzle != null && (puzzle.columns() < 1 || puzzle.rows() < 1 || (long) puzzle.columns() * puzzle.rows() > 240
+            validatePuzzleSettings(entry.puzzleSettings());
+            if (entry.initialClueCount() != null && (entry.initialClueCount() < 0 || entry.initialClueCount() > 240
+                    || entry.puzzleSettings() != null
+                    && entry.initialClueCount() > entry.puzzleSettings().columns() * entry.puzzleSettings().rows()))
+                throw ApiException.badRequest("Invalid starting clue count");
+            if (entry.shareCode() != null) {
+                var board = PuzzleCode.decode(entry.shareCode(), json);
+                if (!java.util.Objects.equals(entry.initialClueCount(), PuzzleCode.clueCount(board.definition()))
+                        || !entry.mapSize().equals(board.columns() + "x" + board.rows())
+                        || !java.util.Objects.equals(entry.puzzleSettings(), board.settings()))
+                    throw ApiException.badRequest("Puzzle code does not match history metadata");
+            }
+        }
+        return payload;
+    }
+
+    static void validatePuzzleSettings(HistoryEntry.PuzzleSettings puzzle) {
+        if (puzzle != null && (puzzle.columns() < 1 || puzzle.rows() < 1 || (long) puzzle.columns() * puzzle.rows() > 240
                     || puzzle.maxRegionSize() < 5 || puzzle.maxRegionSize() > 9
                     || puzzle.difficulty() == null
                     || !List.of("EASY","MEDIUM","HARD","EXTREME","GODLIKE").contains(puzzle.difficulty())
@@ -271,8 +307,6 @@ public final class HistoryService {
                     && !List.of("SQUARE","SQUARE_SIDES_ONLY","HEXAGON","TRIANGLE","PENTAGON","PENTAGON_CORNERS")
                             .contains(puzzle.shape())))
                 throw ApiException.badRequest("Invalid puzzle settings metadata");
-        }
-        return payload;
     }
 
     /** Records without a recorded shape were played on the original square grid. */

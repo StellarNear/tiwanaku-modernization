@@ -192,6 +192,87 @@ certify a partial result; failure is reported rather than weakening the guarante
 
 ## Playing and leaderboard
 
+### Unfinished games
+
+The **Unfinished / Non terminées** leaderboard lists games filled to **at least
+20%** that have not been completed. Exactly 20% is included; this threshold
+uses the cell counts, not a rounded percentage. It is calculated directly from
+the saved attempts: no shutdown detection is needed. Old local
+attempts are included too, even after another game replaced the automatic
+current-game slot. There is still only one current game.
+
+Only the latest snapshot of each game is listed, not a separate line for each
+load. Completing any attempt of that game removes it from this list, even if
+an older manual save remains. Restarting from its puzzle code creates a
+separate game, starting from zero.
+
+**Progress / Avancement** shows filled cells divided by initially empty cells,
+excluding all starting clues. Notes do not fill a cell; later hints do. This is
+not an answer check: incorrect values count as filled, so 100% does not prove
+victory. No accuracy or error count is shown or returned by the unfinished-list
+API.
+
+Choose **Resume game / Reprendre la partie** to load the listed snapshot as a
+paused playable copy, retaining its values, notes, elapsed time, player and
+assistance history. It replaces the automatic current game, not manual saves.
+Alternatively, use its puzzle code to start the same grid from scratch.
+Unfinished progress is not included in logical history exports; preserve a
+physical database backup to retain it.
+
+The **cross** permanently deletes the selected unfinished game, all its resumed
+copies, manual snapshots and command/creation receipts, after confirmation.
+Deleting the current game also clears the automatic current-game slot. Its
+immutable puzzle is removed only when no other attempt or manual snapshot
+references it; completed games cannot be removed by this action.
+
+At startup, older unfinished games below 20% are permanently cleaned up,
+including never-played test grids. The **current automatic game is always
+protected**, at any progress, as are **all manual saves** and completed games.
+Protected games below 20% remain loadable from the save menu but are hidden in
+the unfinished leaderboard. The cleanup uses each game's latest snapshot.
+Deleted H2 storage becomes reusable; the database file need not immediately
+shrink on disk.
+
+The leaderboard and saved-game list show **Starting clues**: only the fixed
+numbers present at generation, never hints requested or values entered later.
+Older local games also expose this count and their puzzle code, recovered from
+the immutable board already stored in the database. Imported score-only records
+have neither board nor clues: these remain unknown (shown as a dash), not zero.
+
+### Sharing a starting board
+
+Open **Puzzle code** in the game sidebar, a saved-game entry, or a leaderboard
+entry, and choose **Copy code**. On another installation, choose **Load game**
+then **From a puzzle code**, paste it, and load. This starts a fresh attempt for
+the selected player: time, notes, hints and moves are reset. It replaces the
+automatic current game but leaves manual saves alone. The recipient does not
+need the sender's database or the same generator version.
+
+**Comment marche le code ?** Imagine une fiche qui décrit la grille de départ :
+sa largeur et sa hauteur, la région de chaque case, et son chiffre initial
+(0 signifie « vide »). Elle contient aussi les paramètres connus, notamment
+la forme des cases et la règle de contact. On écrit cette fiche en JSON, puis
+on transforme ses octets en caractères faciles à copier grâce à **Base64 URL** :
+des lettres, des chiffres, `-` et `_`. Ce n'est pas du chiffrement, ni une
+petite graine aléatoire : c'est la description complète de la grille, donc
+le code s'allonge avec elle.
+
+Le préfixe `TW1.` indique la version du format. À la fin, après un deuxième
+point, 16 caractères issus de SHA-256 servent de somme de contrôle : ils
+détectent une modification accidentelle lors du copier-coller (ce n'est pas
+une signature anti-triche). Au chargement, le jeu vérifie ce contrôle, décode
+la fiche et reconstruit les cases et leurs indices **sans relancer la génération**.
+Il vérifie ensuite qu'une seule solution existe, avec une limite de 5 secondes
+et 4 millions de nœuds de recherche. Si la vérification ne peut pas aboutir,
+il refuse le code explicitement et conserve la partie courante.
+La difficulté stockée est une étiquette d'origine, pas une nouvelle évaluation.
+Le code n'inclut ni la solution, ni le nom du joueur, ni sa progression.
+
+Les anciennes sauvegardes locales et les anciens résultats dont la grille est
+encore en base peuvent eux aussi fournir ce code. Les nouveaux exports logiques
+conservent le code et le nombre d'indices ; les anciens exports ne contenant
+que des scores ne permettent pas de reconstruire une grille disparue.
+
 Choose the player on the new-puzzle screen. **Save game** records or replaces
 one manual snapshot for that game, including the player, board, notes, undo
 history, checkpoint and elapsed time. The load menu lists manual snapshots and

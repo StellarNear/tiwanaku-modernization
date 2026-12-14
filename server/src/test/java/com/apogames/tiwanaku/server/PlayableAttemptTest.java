@@ -22,6 +22,7 @@ class PlayableAttemptTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired FakeClock clock;
     @Autowired HistoryService history;
+    @Autowired StoreJson json;
     private UUID id;
     private static final String EDITOR = "playable-test-editor";
 
@@ -65,6 +66,248 @@ class PlayableAttemptTest {
     private AttemptSnapshot timed(String type, long sequence, long elapsed) {
         return service.command(id, new AttemptCommand(UUID.randomUUID().toString(), current().revision(),
                 EDITOR, AttemptCommand.CommandType.valueOf(type), null, null, sequence, elapsed));
+    }
+
+    private UUID unfinishedFixture(int editable, int filled) {
+        UUID attemptId = UUID.randomUUID();
+        UUID puzzleId = UUID.randomUUID();
+        int cells = editable + 1;
+        int[] givens = new int[cells];
+        givens[editable] = cells;
+        int[] values = givens.clone();
+        java.util.Arrays.fill(values, 0, filled, 1);
+        GameProgress progress = GameProgress.initial(cells, false);
+        progress.started = filled > 0;
+        progress.valueEntryCount = filled;
+        jdbc.update("""
+                INSERT INTO puzzles(puzzle_id,columns_count,rows_count,region_ids,givens,solution)
+                VALUES (?,?,1,?,?,?)
+                """, puzzleId.toString(), cells, json.write(new int[cells]), json.write(givens),
+                json.write(java.util.stream.IntStream.rangeClosed(1, cells).toArray()));
+        jdbc.update("""
+                INSERT INTO attempts(attempt_id,puzzle_id,values_snapshot,status,editor_session_id,
+                                     editor_lease_expires_at,game_id,move_count,progress_json)
+                VALUES (?,?,?,'SUSPENDED',?,?,?,?,?)
+                """, attemptId.toString(), puzzleId.toString(), json.write(values), EDITOR,
+                java.sql.Timestamp.from(clock.now().plusSeconds(15)), attemptId.toString(), filled, json.write(progress));
+        return attemptId;
+    }
+
+    @Test void unfinishedThresholdIncludesExactlyTwentyPercentWithoutRoundingOrCountingGivens() {
+        UUID exact = unfinishedFixture(5, 1);
+        UUID below = unfinishedFixture(6, 1);
+        UUID above = unfinishedFixture(6, 2);
+        var games = service.unfinishedGames();
+        var twenty = games.stream().filter(game -> game.gameId().equals(exact.toString())).findFirst().orElseThrow();
+        assertEquals(1, twenty.filledCells());
+        assertEquals(5, twenty.editableCells());
+        assertTrue(games.stream().noneMatch(game -> game.gameId().equals(below.toString())));
+        assertTrue(games.stream().anyMatch(game -> game.gameId().equals(above.toString())));
+    }
+
+    @Test void startupCleanupDeletesLowProgressAndUnplayedGamesButProtectsCurrentManualAndCompletedGames() {
+        UUID low = unfinishedFixture(6, 1);
+        UUID unplayed = unfinishedFixture(6, 0);
+        UUID exact = unfinishedFixture(5, 1);
+        UUID manual = unfinishedFixture(6, 1);
+        UUID active = unfinishedFixture(6, 0);
+        UUID completed = unfinishedFixture(6, 1);
+        jdbc.update("UPDATE attempts SET status='COMPLETED' WHERE attempt_id=?", completed.toString());
+        var lowCopy = service.loadUnfinishedGame(low, new SavedGameController.LoadRequest("cleanup-copy-" + low, EDITOR));
+        service.saveGame(manual, new SavedGameController.SaveRequest(EDITOR, 0L, "ABC"));
+        var activeCopy = service.loadUnfinishedGame(active, new SavedGameController.LoadRequest("protect-current-" + active, EDITOR));
+        String lowPuzzle = jdbc.queryForObject("SELECT puzzle_id FROM attempts WHERE attempt_id=?", String.class, low.toString());
+        service.invalidatePreviousProcessLeases();
+        for (UUID removed : new UUID[]{low, unplayed})
+            assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM attempts WHERE attempt_id=?", Integer.class, removed.toString()));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM attempts WHERE attempt_id=?", Integer.class, lowCopy.attemptId()));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM creation_receipts WHERE attempt_id=?", Integer.class, lowCopy.attemptId()));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM puzzles WHERE puzzle_id=?", Integer.class, lowPuzzle));
+        for (String kept : new String[]{exact.toString(), manual.toString(), active.toString(), activeCopy.attemptId(), completed.toString()})
+            assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM attempts WHERE attempt_id=?", Integer.class, kept));
+        assertEquals(activeCopy.attemptId(), jdbc.queryForObject("SELECT attempt_id FROM current_game WHERE singleton_id=1", String.class));
+        assertTrue(service.savedGames().stream().anyMatch(game -> game.id().equals(manual.toString())));
+        assertTrue(service.unfinishedGames().stream().noneMatch(game -> game.gameId().equals(manual.toString())));
+        assertEquals(0, service.cleanupUnfinishedGames());
+    }
+
+    @Test void startupCleanupPreservesGamesWithUnreadableBoardJsonWithoutBlockingStartup() {
+        UUID malformed = unfinishedFixture(6, 1);
+        String puzzleId = jdbc.queryForObject("SELECT puzzle_id FROM attempts WHERE attempt_id=?",
+                String.class, malformed.toString());
+        String validValues = jdbc.queryForObject("SELECT values_snapshot FROM attempts WHERE attempt_id=?",
+                String.class, malformed.toString());
+        jdbc.update("UPDATE attempts SET values_snapshot='0,0,0,0,0,0,7' WHERE attempt_id=?", malformed.toString());
+
+        try {
+            assertDoesNotThrow(service::invalidatePreviousProcessLeases);
+            assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM attempts WHERE attempt_id=?",
+                    Integer.class, malformed.toString()));
+            assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM puzzles WHERE puzzle_id=?",
+                    Integer.class, puzzleId));
+            assertTrue(service.unfinishedGames().stream()
+                    .noneMatch(game -> game.gameId().equals(malformed.toString())));
+        } finally {
+            jdbc.update("UPDATE attempts SET values_snapshot=? WHERE attempt_id=?", validValues, malformed.toString());
+        }
+    }
+
+    @Test void permanentDeletionRemovesCopiesSavesAndReceiptsButKeepsSharedPuzzlesAndCompletedGames() {
+        UUID gameId = unfinishedFixture(5, 1);
+        service.command(gameId, new AttemptCommand("delete-resume-" + gameId, 0, EDITOR,
+                AttemptCommand.CommandType.RESUME, null, null));
+        service.saveGame(gameId, new SavedGameController.SaveRequest(EDITOR, 1L, "ABC"));
+        jdbc.update("MERGE INTO assisted_games(game_id) KEY(game_id) VALUES(?)", gameId.toString());
+        var other = service.create(new CreateAttemptRequest("shared-puzzle-" + gameId, null, EDITOR, gameId));
+        String puzzleId = other.puzzleId();
+        var copy = service.loadUnfinishedGame(gameId, new SavedGameController.LoadRequest("delete-copy-" + gameId, EDITOR));
+        var deleted = service.deleteUnfinishedGame(gameId);
+        assertTrue(deleted.contains(gameId.toString()));
+        assertTrue(deleted.contains(copy.attemptId()));
+        for (String removed : deleted) {
+            assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM attempts WHERE attempt_id=?", Integer.class, removed));
+            assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM command_receipts WHERE attempt_id=?", Integer.class, removed));
+            assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM creation_receipts WHERE attempt_id=?", Integer.class, removed));
+        }
+        assertNull(jdbc.queryForObject("SELECT attempt_id FROM current_game WHERE singleton_id=1", String.class));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM saved_games WHERE game_id=?", Integer.class, gameId.toString()));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM assisted_games WHERE game_id=?", Integer.class, gameId.toString()));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM puzzles WHERE puzzle_id=?", Integer.class, puzzleId));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM attempts WHERE attempt_id=?", Integer.class, other.attemptId()));
+        service.deleteUnfinishedGame(UUID.fromString(other.attemptId()));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM puzzles WHERE puzzle_id=?", Integer.class, puzzleId));
+        UUID completed = unfinishedFixture(5, 1);
+        jdbc.update("UPDATE attempts SET status='COMPLETED' WHERE attempt_id=?", completed.toString());
+        assertThrows(ApiException.class, () -> service.deleteUnfinishedGame(completed));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM attempts WHERE attempt_id=?", Integer.class, completed.toString()));
+    }
+
+    @Test void unfinishedGamesKeepReplacedProgressWithoutSpoilersAndResumeOncePerGameUntilCompletion() {
+        jdbc.update("UPDATE current_game SET attempt_id=? WHERE singleton_id=1", id.toString());
+        assertTrue(service.unfinishedGames().stream().noneMatch(game -> game.gameId().equals(id.toString())));
+        send("TOGGLE_NOTE", 1, 1);
+        assertTrue(service.unfinishedGames().stream().noneMatch(game -> game.gameId().equals(id.toString())));
+        send("SET_VALUE", 0, 2);
+        service.saveWheelNotes(id, new SavedGameController.WheelNotesRequest(EDITOR, new int[]{0, 2, 0}));
+        send("CHECKPOINT", null, null);
+        clock.advance(5000);
+        timed("HEARTBEAT", 1, 5000);
+        service.saveGame(id, new SavedGameController.SaveRequest(EDITOR, current().revision(), "ABC"));
+        var before = service.unfinishedGames().stream().filter(game -> game.gameId().equals(id.toString()))
+                .findFirst().orElseThrow();
+        assertEquals(1, before.initialClueCount());
+        assertEquals(1, before.filledCells());
+        assertEquals(2, before.editableCells());
+        assertEquals(5000, before.elapsedMillis());
+        assertFalse(json.write(before).contains("wrongEntryCount"));
+        assertFalse(json.write(before).contains("legacyAccuracy"));
+        assertFalse(json.write(before).contains("solution"));
+        var replacement = service.create(new CreateAttemptRequest("replacement-" + id, null, EDITOR, id));
+        assertEquals(replacement.attemptId(), jdbc.queryForObject(
+                "SELECT attempt_id FROM current_game WHERE singleton_id=1", String.class));
+        assertTrue(service.unfinishedGames().stream().anyMatch(game -> game.gameId().equals(id.toString())));
+        assertTrue(service.unfinishedGames().stream().noneMatch(game -> game.gameId().equals(replacement.attemptId())));
+        var request = new SavedGameController.LoadRequest("resume-unfinished-" + id, EDITOR);
+        var resumed = service.loadUnfinishedGame(id, request);
+        assertEquals(resumed.attemptId(), service.loadUnfinishedGame(id, request).attemptId());
+        assertEquals("SUSPENDED", resumed.status());
+        assertArrayEquals(new int[]{2, 0, 3}, resumed.values());
+        assertArrayEquals(new int[]{0, 1, 0}, resumed.progress().notes());
+        assertArrayEquals(new int[]{0, 2, 0}, resumed.wheelNotes());
+        assertEquals(5000, resumed.progress().elapsedMillis());
+        assertEquals("ABC", resumed.playerTag());
+        assertTrue(resumed.progress().hasCheckpoint());
+        var entries = service.unfinishedGames().stream().filter(game -> game.gameId().equals(id.toString())).toList();
+        assertEquals(1, entries.size());
+        assertEquals(resumed.attemptId(), entries.getFirst().attemptId());
+        UUID resumedId = UUID.fromString(resumed.attemptId());
+        service.command(resumedId, new AttemptCommand("resume-edit-" + id, 0, EDITOR,
+                AttemptCommand.CommandType.RESUME, null, null));
+        service.command(resumedId, new AttemptCommand("new-progress-" + id, 1, EDITOR,
+                AttemptCommand.CommandType.SET_VALUE, 0, 1));
+        var latest = service.loadUnfinishedGame(id, new SavedGameController.LoadRequest("stale-list-" + id, EDITOR));
+        assertArrayEquals(new int[]{1, 0, 3}, latest.values());
+        assertEquals(1, service.unfinishedGames().stream().filter(game -> game.gameId().equals(id.toString())).count());
+        UUID latestId = UUID.fromString(latest.attemptId());
+        for (var edit : new AttemptCommand[]{
+                new AttemptCommand("resume-play-" + id, 0, EDITOR, AttemptCommand.CommandType.RESUME, null, null),
+                new AttemptCommand("finish-" + id, 1, EDITOR, AttemptCommand.CommandType.SET_VALUE, 1, 2)}) {
+            service.command(latestId, edit);
+        }
+        assertTrue(service.unfinishedGames().stream().noneMatch(game -> game.gameId().equals(id.toString())));
+        assertTrue(service.savedGames().stream().anyMatch(game -> game.id().equals(id.toString())));
+        assertThrows(ApiException.class, () -> service.loadUnfinishedGame(id,
+                new SavedGameController.LoadRequest("finished-load-" + id, EDITOR)));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void oldBoardsExposeStartingCluesAndCodesAcrossSavesHintsHistoryAndLogicalArchives(boolean clicks) {
+        jdbc.update("UPDATE puzzles SET givens='[1,0,3]' WHERE puzzle_id=(SELECT puzzle_id FROM attempts WHERE attempt_id=?)",
+                id.toString());
+        jdbc.update("UPDATE attempts SET values_snapshot='[1,0,3]' WHERE attempt_id=?", id.toString());
+        String code = current().shareCode();
+        if (clicks) {
+            var settings = new HistoryEntry.PuzzleSettings(3, 1, 5, "EASY", "7", "old-engine", "old-generator", "SQUARE");
+            jdbc.update("UPDATE puzzles SET generation_json=? WHERE puzzle_id=(SELECT puzzle_id FROM attempts WHERE attempt_id=?)",
+                    json.write(settings), id.toString());
+            code = current().shareCode();
+        }
+        service.saveGame(id, new SavedGameController.SaveRequest(EDITOR, current().revision(), "ABC"));
+        var save = service.savedGames().stream().filter(row -> row.id().equals(id.toString())).findFirst().orElseThrow();
+        assertEquals(2, save.initialClueCount());
+        assertEquals(code, save.shareCode());
+        if (clicks) {
+            send("CYCLE_VALUE", 1, 1);
+            assertEquals(code, send("CYCLE_VALUE", 1, 1).shareCode());
+        } else assertEquals(code, send("HINT", null, null).shareCode());
+        var result = history.history("", "", "", "", "date-desc").entries().stream()
+                .filter(entry -> entry.recordId().equals(id.toString())).findFirst().orElseThrow();
+        assertEquals(2, result.initialClueCount());
+        assertEquals(code, result.shareCode());
+        assertEquals(2, jdbc.queryForObject("SELECT initial_clue_count FROM history_entries WHERE record_id=?",
+                Integer.class, id.toString()));
+        // Simulate history written before the feature, retaining its original immutable puzzle.
+        jdbc.update("UPDATE history_entries SET initial_clue_count=NULL,share_code=NULL,puzzle_settings_json=NULL WHERE record_id=?", id.toString());
+        var recovered = history.history("", "", "", "", "date-desc").entries().stream()
+                .filter(entry -> entry.recordId().equals(id.toString())).findFirst().orElseThrow();
+        assertEquals(result, recovered);
+        String payload = json.write(new HistoryService.Payload(history.settings().settings(), java.util.List.of(recovered)));
+        String archive = json.write(new HistoryService.Archive(1, StoreJson.checksum(payload), payload));
+        jdbc.update("DELETE FROM history_entries WHERE record_id=?", id.toString());
+        history.importSource(archive, "logical", history.preview(archive, "logical").fingerprint(), false);
+        var imported = history.history("", "", "", "", "date-desc").entries().stream()
+                .filter(entry -> entry.recordId().equals(id.toString())).findFirst().orElseThrow();
+        assertEquals(result, imported);
+    }
+
+    @Test void loadingCodeStartsFreshIsIdempotentAndRejectsAmbiguousOrDamagedBoardsWithoutReplacingCurrent() {
+        jdbc.update("UPDATE puzzles SET givens='[1,0,3]' WHERE puzzle_id=(SELECT puzzle_id FROM attempts WHERE attempt_id=?)",
+                id.toString());
+        jdbc.update("UPDATE attempts SET values_snapshot='[1,0,3]' WHERE attempt_id=?", id.toString());
+        String code = current().shareCode();
+        send("HINT", null, null);
+        var request = new CreateAttemptRequest("code-" + id, null, EDITOR, null, "xy", code);
+        var loaded = service.create(request);
+        assertEquals(loaded.attemptId(), service.create(request).attemptId());
+        assertArrayEquals(new int[]{1, 0, 3}, loaded.values());
+        assertEquals(code, loaded.shareCode());
+        assertEquals("XY", loaded.playerTag());
+        assertEquals("READY", loaded.status());
+        assertFalse(loaded.progress().assisted());
+        assertEquals(0, loaded.progress().elapsedMillis());
+        assertFalse(loaded.progress().canUndo());
+        assertArrayEquals(new int[3], loaded.progress().notes());
+        String ambiguous = PuzzleCode.encode(new com.apogames.tiwanaku.engine.PuzzleDefinition(
+                3, 1, new int[]{0, 0, 0}, new int[]{0, 0, 3}), null, json);
+        for (String invalid : new String[]{code + "x", ambiguous}) {
+            assertThrows(ApiException.class, () -> service.create(
+                    new CreateAttemptRequest(UUID.randomUUID().toString(), null, EDITOR, null, "", invalid)));
+        }
+        assertEquals(loaded.attemptId(), jdbc.queryForObject(
+                "SELECT attempt_id FROM current_game WHERE singleton_id=1", String.class));
+        assertThrows(ApiException.class, () -> service.create(
+                new CreateAttemptRequest("mixed-" + id, null, EDITOR, id, "", code)));
     }
 
     @Test
@@ -354,7 +597,7 @@ class PlayableAttemptTest {
         AttemptSnapshot undone = send("UNDO", null, null);
         assertArrayEquals(new int[]{3, 0, 3}, undone.values());
         assertEquals(4, undone.progress().totalClicks());
-        assertEquals(4, undone.moveCount());
+        assertEquals(2, undone.moveCount());
         assertEquals(4_000, undone.progress().elapsedMillis());
         assertArrayEquals(new int[]{0, 0, 3}, send("UNDO", null, null).values());
         AttemptSnapshot redone = send("REDO", null, null);
@@ -385,9 +628,22 @@ class PlayableAttemptTest {
         assertEquals(3, send("CYCLE_VALUE", 0, -1).values()[0]);
         assertEquals(0, send("CYCLE_VALUE", 0, 1).values()[0]);
         assertEquals(1, send("CYCLE_VALUE", 0, 1).values()[0]);
-        assertEquals(2, current().moveCount());
+        assertEquals(1, current().moveCount());
         send("SET_VALUE", 0, 1);
-        assertEquals(2, current().moveCount());
+        assertEquals(1, current().moveCount());
+    }
+
+    @Test
+    void clickCyclingCountsOneEntryPerCellVisitJudgedOnTheValueWhereThePlayerStops() {
+        send("CYCLE_VALUE", 0, 1);
+        send("CYCLE_VALUE", 0, 1);
+        send("CHECKPOINT", null, null);
+        send("CYCLE_VALUE", 0, -1);
+        send("CYCLE_VALUE", 1, 1);
+        AttemptSnapshot completed = send("CYCLE_VALUE", 1, 1);
+        assertEquals("COMPLETED", completed.status());
+        assertEquals(3, completed.progress().valueEntryCount());
+        assertEquals(1, completed.progress().wrongEntryCount());
     }
 
     @Test

@@ -1,9 +1,13 @@
 package com.apogames.tiwanaku.server;
 
 import com.apogames.tiwanaku.engine.BoardRules;
+import com.apogames.tiwanaku.engine.CancellationToken;
+import com.apogames.tiwanaku.engine.ExactCoverSolver;
 import com.apogames.tiwanaku.engine.GeneratedPuzzle;
 import com.apogames.tiwanaku.engine.PuzzleDefinition;
+import com.apogames.tiwanaku.engine.SolverOptions;
 import com.apogames.tiwanaku.engine.TileShape;
+import com.apogames.tiwanaku.engine.UniquenessStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -12,6 +16,7 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
@@ -21,6 +26,22 @@ import java.util.UUID;
 @Service
 public final class AttemptService {
     private static final long EDITOR_LEASE_SECONDS = 15;
+    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(AttemptService.class);
+    private static final String RANKED_UNFINISHED = """
+            WITH ranked AS (
+                SELECT a.*, COALESCE(a.game_id,a.attempt_id) AS game_identity,
+                    MAX(a.move_count) OVER (PARTITION BY COALESCE(a.game_id,a.attempt_id)) AS game_moves,
+                    ROW_NUMBER() OVER (PARTITION BY COALESCE(a.game_id,a.attempt_id)
+                        ORDER BY CASE WHEN c.attempt_id IS NOT NULL THEN 0 ELSE 1 END,
+                                 a.updated_at DESC,a.attempt_id DESC) AS latest
+                FROM attempts a LEFT JOIN current_game c ON c.attempt_id=a.attempt_id
+                LEFT JOIN (
+                    SELECT DISTINCT COALESCE(game_id,attempt_id) AS game_identity
+                    FROM attempts WHERE status='COMPLETED'
+                ) completed ON completed.game_identity=COALESCE(a.game_id,a.attempt_id)
+                WHERE completed.game_identity IS NULL
+            )
+            """;
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
@@ -49,6 +70,7 @@ public final class AttemptService {
                     status = CASE WHEN status = 'PLAYING' THEN 'SUSPENDED' ELSE status END
                 WHERE status <> 'COMPLETED'
                 """, Timestamp.from(clock.now()));
+        cleanupUnfinishedGames();
     }
 
     public synchronized AttemptSnapshot create(CreateAttemptRequest request) {
@@ -63,14 +85,28 @@ public final class AttemptService {
             return load(UUID.fromString((String) existing.get("ATTEMPT_ID")));
         }
 
-        if ((request.generationJobId() == null) == (request.restartAttemptId() == null)) {
-            throw ApiException.badRequest("Choose exactly one generation job or attempt to restart");
+        int sources = (request.generationJobId() == null ? 0 : 1)
+                + (request.restartAttemptId() == null ? 0 : 1) + (request.shareCode() == null ? 0 : 1);
+        if (sources != 1) {
+            throw ApiException.badRequest("Choose exactly one generation job, restart or puzzle code");
         }
         AttemptSnapshot original = request.restartAttemptId() == null ? null : load(request.restartAttemptId());
-        GeneratedPuzzle generated = original == null ? jobs.result(request.generationJobId()) : null;
+        PuzzleCode.Board shared = request.shareCode() == null ? null : PuzzleCode.decode(request.shareCode(), store);
+        GeneratedPuzzle generated = request.generationJobId() == null ? null : jobs.result(request.generationJobId());
         UUID attemptId = UUID.randomUUID();
         UUID puzzleId = original == null ? UUID.randomUUID() : UUID.fromString(original.puzzleId());
-        PuzzleDefinition puzzle = original == null ? generated.puzzle() : loadPuzzle(original.puzzleId()).definition();
+        PuzzleDefinition puzzle = shared != null ? shared.definition()
+                : original == null ? generated.puzzle() : loadPuzzle(original.puzzleId()).definition();
+        int[] solution;
+        if (shared != null) {
+            var solved = new ExactCoverSolver().solve(puzzle,
+                    new SolverOptions(4_000_000, Duration.ofSeconds(5), 0, new CancellationToken()));
+            if (solved.status() != UniquenessStatus.PROVEN_UNIQUE)
+                throw ApiException.badRequest("Puzzle code must have one verified solution; invalid board or verification budget exceeded");
+            solution = solved.solutions().getFirst();
+        } else solution = generated == null ? null : generated.solution();
+        HistoryEntry.PuzzleSettings settings = shared != null ? shared.settings()
+                : generated == null ? null : jobs.settings(request.generationJobId());
         int[] values = puzzle.givens();
         Instant leaseExpiresAt = clock.now().plusSeconds(EDITOR_LEASE_SECONDS);
         GameProgress progress = GameProgress.initial(values.length, original != null);
@@ -86,8 +122,8 @@ public final class AttemptService {
                     puzzle.rows(),
                     json(puzzle.regionIds()),
                     json(puzzle.givens()),
-                    json(generated.solution()),
-                    json(jobs.settings(request.generationJobId())));
+                    json(solution),
+                    settings == null ? null : json(settings));
             jdbc.update(
                     """
                     INSERT INTO attempts
@@ -270,10 +306,10 @@ public final class AttemptService {
                 jdbc.update("""
                         INSERT INTO history_entries(record_id,attempt_id,map_size,completed_millis,elapsed_millis,
                                                     player_tag,scoring_version,value_entries,legacy_accuracy,total_clicks,
-                                                    total_miss_clicks,progress_json,puzzle_settings_json)
+                                                    total_miss_clicks,progress_json,puzzle_settings_json,initial_clue_count,share_code)
                         SELECT r.result_id,r.attempt_id,?,DATEDIFF('MILLISECOND',
                             TIMESTAMP WITH TIME ZONE '1970-01-01 00:00:00+00',r.completed_at),
-                            ?,?,?,?,?,?,?,?,p.generation_json
+                            ?,?,?,?,?,?,?,?,p.generation_json,?,?
                         FROM results r JOIN attempts a ON a.attempt_id=r.attempt_id
                         JOIN puzzles p ON p.puzzle_id=a.puzzle_id WHERE r.attempt_id=?
                         """, puzzle.definition().columns() + "x" + puzzle.definition().rows(),
@@ -284,7 +320,8 @@ public final class AttemptService {
                                 : attempt.get("PLAYER_TAG"),
                         progress.legacyAccuracy() == null ? "direct-entry-v1" : "legacy-clicks-v1",
                         moveCount, progress.legacyAccuracy(), progress.totalClicks, progress.totalMissClicks,
-                        json(progress), attemptId.toString());
+                        json(progress), PuzzleCode.clueCount(puzzle.definition()),
+                        PuzzleCode.encode(puzzle.definition(), puzzle.settings(), store), attemptId.toString());
                 jdbc.update("UPDATE results SET player_tag=(SELECT player_tag FROM history_entries WHERE record_id=?) WHERE attempt_id=?",
                         attemptId.toString(), attemptId.toString());
                 jdbc.update("UPDATE current_game SET attempt_id=NULL WHERE singleton_id=1 AND attempt_id=?",
@@ -307,7 +344,171 @@ public final class AttemptService {
     }
 
     public record SavedGame(String id, boolean current, String attemptId, String playerTag, String savedAt,
-                            int columns, int rows, String difficulty, boolean assisted) { }
+                            int columns, int rows, String difficulty, boolean assisted,
+                            int initialClueCount, String shareCode) { }
+
+    public record UnfinishedGame(String gameId, String attemptId, String playerTag, long updatedMillis,
+                                 Long elapsedMillis, int columns, int rows, String difficulty, String shape,
+                                 int initialClueCount, int filledCells, int editableCells, String shareCode) { }
+
+    public List<UnfinishedGame> unfinishedGames() {
+        List<UnfinishedGame> games = jdbc.query(RANKED_UNFINISHED + """
+                SELECT a.*,p.columns_count,p.rows_count,p.region_ids,p.givens,p.generation_json
+                FROM ranked a JOIN puzzles p ON p.puzzle_id=a.puzzle_id
+                WHERE a.latest=1 AND a.game_moves>0
+                ORDER BY a.updated_at DESC,a.game_identity
+                """, (rs, row) -> {
+            String gameId = rs.getString("game_identity");
+            try {
+                var metadata = rs.getString("generation_json") == null ? null
+                        : fromJson(rs.getString("generation_json"), HistoryEntry.PuzzleSettings.class);
+                var puzzle = new PuzzleDefinition(TileShape.parse(metadata == null ? null : metadata.shape()),
+                        rs.getInt("columns_count"), rs.getInt("rows_count"),
+                        intArray(rs.getString("region_ids")), intArray(rs.getString("givens")));
+                int[] values = intArray(rs.getString("values_snapshot"));
+                int filled = filledCells(puzzle.givens(), values);
+                int clues = PuzzleCode.clueCount(puzzle);
+                var progress = rs.getString("progress_json") == null ? null
+                        : fromJson(rs.getString("progress_json"), GameProgress.class);
+                return new UnfinishedGame(gameId, rs.getString("attempt_id"),
+                        rs.getString("player_tag"), rs.getTimestamp("updated_at").toInstant().toEpochMilli(),
+                        progress == null ? null : progress.elapsedMillis, puzzle.columns(), puzzle.rows(),
+                        metadata == null ? null : metadata.difficulty(), puzzle.shape().name(),
+                        clues, filled, puzzle.cellCount() - clues, PuzzleCode.encode(puzzle, metadata, store));
+            } catch (org.springframework.dao.DataIntegrityViolationException | IllegalStateException exception) {
+                LOGGER.warn("Skipping unfinished game {} because its saved board data is unreadable; data was preserved: {}",
+                        gameId, exception.getMessage());
+                return null;
+            }
+        }).stream().filter(java.util.Objects::nonNull)
+                .filter(game -> hasMinimumProgress(game.filledCells(), game.editableCells())).toList();
+        if (games.size() > 10_000)
+            throw ApiException.conflict("Unfinished games exceed the 10000-record management limit; preserve a physical backup.");
+        return games;
+    }
+
+    private static int filledCells(int[] givens, int[] values) {
+        if (values.length != givens.length)
+            throw new IllegalStateException("Saved values do not match the puzzle dimensions");
+        int filled = 0;
+        for (int cell = 0; cell < values.length; cell++)
+            if (givens[cell] == 0 && values[cell] != 0) filled++;
+        return filled;
+    }
+
+    private static boolean hasMinimumProgress(int filled, int editable) {
+        return editable > 0 && filled * 5 >= editable;
+    }
+
+    private boolean hasMinimumProgress(String givensJson, String valuesJson) {
+        int[] givens = intArray(givensJson);
+        int editable = (int) java.util.Arrays.stream(givens).filter(value -> value == 0).count();
+        return hasMinimumProgress(filledCells(givens, intArray(valuesJson)), editable);
+    }
+
+    public synchronized int cleanupUnfinishedGames() {
+        int deleted = transactions.execute(status -> {
+            jdbc.queryForMap("SELECT singleton_id FROM current_game WHERE singleton_id=1 FOR UPDATE");
+            var candidates = jdbc.query(RANKED_UNFINISHED + """
+                    SELECT a.game_identity,a.values_snapshot,p.givens
+                    FROM ranked a JOIN puzzles p ON p.puzzle_id=a.puzzle_id
+                    WHERE a.latest=1
+                    AND NOT EXISTS (
+                        SELECT 1 FROM current_game c JOIN attempts active ON active.attempt_id=c.attempt_id
+                        WHERE COALESCE(active.game_id,active.attempt_id)=a.game_identity
+                    )
+                    AND NOT EXISTS (SELECT 1 FROM saved_games s WHERE s.game_id=a.game_identity)
+                    """, (rs, row) -> new CleanupCandidate(rs.getString("game_identity"),
+                    rs.getString("givens"), rs.getString("values_snapshot")));
+            int removed = 0;
+            for (var candidate : candidates) {
+                try {
+                    if (!hasMinimumProgress(candidate.givensJson(), candidate.valuesJson())
+                            && !deleteUnfinishedRecords(candidate.gameId(), true).isEmpty()) removed++;
+                } catch (org.springframework.dao.DataIntegrityViolationException | IllegalStateException exception) {
+                    LOGGER.warn("Skipping startup cleanup for unfinished game {} because its saved board data is unreadable; data was preserved: {}",
+                            candidate.gameId(), exception.getMessage());
+                }
+            }
+            return removed;
+        });
+        if (deleted > 0) LOGGER.info("Startup cleanup permanently deleted {} unfinished games below 20 percent", deleted);
+        return deleted;
+    }
+
+    private record CleanupCandidate(String gameId, String givensJson, String valuesJson) { }
+
+    public synchronized List<String> deleteUnfinishedGame(UUID gameId) {
+        List<String> deleted = transactions.execute(status -> {
+            jdbc.queryForMap("SELECT singleton_id FROM current_game WHERE singleton_id=1 FOR UPDATE");
+            return deleteUnfinishedRecords(gameId.toString(), false);
+        });
+        LOGGER.info("Unfinished game permanently deleted game={} attempts={}", gameId, deleted.size());
+        return deleted;
+    }
+
+    private List<String> deleteUnfinishedRecords(String gameId, boolean automatic) {
+        var rows = jdbc.queryForList("""
+                SELECT attempt_id,puzzle_id,status FROM attempts
+                WHERE COALESCE(game_id,attempt_id)=? ORDER BY attempt_id FOR UPDATE
+                """, gameId);
+        if (rows.isEmpty()) {
+            if (automatic) return List.of();
+            throw ApiException.notFound("Unfinished game not found or already completed");
+        }
+        boolean recorded = rows.stream().anyMatch(row -> "COMPLETED".equals(row.get("STATUS")))
+                || jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM attempts a
+                    WHERE COALESCE(a.game_id,a.attempt_id)=? AND (
+                        EXISTS (SELECT 1 FROM results r WHERE r.attempt_id=a.attempt_id)
+                        OR EXISTS (SELECT 1 FROM history_entries h WHERE h.attempt_id=a.attempt_id)
+                    )
+                    """, Integer.class, gameId) > 0;
+        if (recorded) {
+            if (automatic) return List.of();
+            throw ApiException.conflict("Completed games cannot be permanently deleted from the unfinished leaderboard");
+        }
+        if (automatic) {
+            boolean protectedGame = jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM current_game c JOIN attempts a ON a.attempt_id=c.attempt_id
+                    WHERE COALESCE(a.game_id,a.attempt_id)=?
+                    """, Integer.class, gameId) > 0
+                    || !jdbc.queryForList("SELECT game_id FROM saved_games WHERE game_id=?", gameId).isEmpty();
+            if (protectedGame) return List.of();
+            var latest = jdbc.queryForMap(RANKED_UNFINISHED + """
+                    SELECT a.values_snapshot,p.givens FROM ranked a JOIN puzzles p ON p.puzzle_id=a.puzzle_id
+                    WHERE a.latest=1 AND a.game_identity=?
+                    """, gameId);
+            if (hasMinimumProgress(text(latest.get("GIVENS")), text(latest.get("VALUES_SNAPSHOT"))))
+                return List.of();
+        }
+        List<String> ids = rows.stream().map(row -> (String) row.get("ATTEMPT_ID")).toList();
+        jdbc.update("""
+                UPDATE current_game SET attempt_id=NULL WHERE singleton_id=1 AND attempt_id IN (
+                    SELECT attempt_id FROM attempts WHERE COALESCE(game_id,attempt_id)=?
+                )
+                """, gameId);
+        jdbc.update("DELETE FROM saved_games WHERE game_id=?", gameId);
+        jdbc.update("""
+                DELETE FROM command_receipts WHERE attempt_id IN (
+                    SELECT attempt_id FROM attempts WHERE COALESCE(game_id,attempt_id)=?
+                )
+                """, gameId);
+        jdbc.update("""
+                DELETE FROM creation_receipts WHERE attempt_id IN (
+                    SELECT attempt_id FROM attempts WHERE COALESCE(game_id,attempt_id)=?
+                )
+                """, gameId);
+        jdbc.update("DELETE FROM assisted_games WHERE game_id=?", gameId);
+        jdbc.update("DELETE FROM attempts WHERE COALESCE(game_id,attempt_id)=?", gameId);
+        for (String puzzleId : rows.stream().map(row -> (String) row.get("PUZZLE_ID")).distinct().toList())
+            jdbc.update("""
+                    DELETE FROM puzzles WHERE puzzle_id=?
+                    AND NOT EXISTS (SELECT 1 FROM attempts WHERE puzzle_id=?)
+                    AND NOT EXISTS (SELECT 1 FROM saved_games WHERE puzzle_id=?)
+                    """, puzzleId, puzzleId, puzzleId);
+        return ids;
+    }
 
     public AttemptSnapshot saveWheelNotes(UUID id, SavedGameController.WheelNotesRequest request) {
         return transactions.execute(status -> {
@@ -334,22 +535,26 @@ public final class AttemptService {
     public List<SavedGame> savedGames() {
         return jdbc.query("""
                 SELECT 'current' AS save_id, TRUE AS is_current, a.attempt_id, a.player_tag, a.updated_at AS saved_at,
-                       p.columns_count, p.rows_count, p.generation_json,
+                       p.columns_count, p.rows_count, p.generation_json, p.region_ids, p.givens,
                        EXISTS(SELECT 1 FROM assisted_games g WHERE g.game_id=COALESCE(a.game_id,a.attempt_id)) AS assisted
                 FROM current_game c JOIN attempts a ON a.attempt_id=c.attempt_id
                 JOIN puzzles p ON p.puzzle_id=a.puzzle_id WHERE a.status <> 'COMPLETED'
                 UNION ALL
-                SELECT s.game_id, FALSE, NULL, s.player_tag, s.saved_at, p.columns_count, p.rows_count, p.generation_json,
+                SELECT s.game_id, FALSE, NULL, s.player_tag, s.saved_at, p.columns_count, p.rows_count, p.generation_json, p.region_ids, p.givens,
                        EXISTS(SELECT 1 FROM assisted_games g WHERE g.game_id=s.game_id)
                 FROM saved_games s JOIN puzzles p ON p.puzzle_id=s.puzzle_id
                 ORDER BY saved_at DESC
                 """, (rs, row) -> {
             String settings = rs.getString("generation_json");
+            var metadata = settings == null ? null : fromJson(settings, HistoryEntry.PuzzleSettings.class);
+            var puzzle = new PuzzleDefinition(TileShape.parse(metadata == null ? null : metadata.shape()),
+                    rs.getInt("columns_count"), rs.getInt("rows_count"),
+                    intArray(rs.getString("region_ids")), intArray(rs.getString("givens")));
             return new SavedGame(rs.getString("save_id"), rs.getBoolean("is_current"), rs.getString("attempt_id"),
                     rs.getString("player_tag"), rs.getObject("saved_at", java.time.OffsetDateTime.class).toInstant().toString(),
                     rs.getInt("columns_count"), rs.getInt("rows_count"),
-                    settings == null ? null : fromJson(settings, HistoryEntry.PuzzleSettings.class).difficulty(),
-                    rs.getBoolean("assisted"));
+                    metadata == null ? null : metadata.difficulty(),
+                    rs.getBoolean("assisted"), PuzzleCode.clueCount(puzzle), PuzzleCode.encode(puzzle, metadata, store));
         });
     }
 
@@ -380,6 +585,14 @@ public final class AttemptService {
         if (!id.equals("current")) {
             try { UUID.fromString(id); } catch (IllegalArgumentException ex) { throw ApiException.badRequest("Invalid save ID"); }
         }
+        return loadGame(id, request, null);
+    }
+
+    public synchronized AttemptSnapshot loadUnfinishedGame(UUID id, SavedGameController.LoadRequest request) {
+        return loadGame("unfinished:" + id, request, id);
+    }
+
+    private AttemptSnapshot loadGame(String id, SavedGameController.LoadRequest request, UUID unfinishedAttemptId) {
         String payloadHash = hash(id + ":" + json(request));
         return transactions.execute(status -> {
             Map<String, Object> receipt = queryOptional("SELECT payload_hash,attempt_id FROM creation_receipts WHERE request_id=?",
@@ -390,14 +603,31 @@ public final class AttemptService {
                 return load(UUID.fromString((String) receipt.get("ATTEMPT_ID")));
             }
             jdbc.queryForMap("SELECT singleton_id FROM current_game WHERE singleton_id=1 FOR UPDATE");
-            Map<String, Object> source = id.equals("current")
+            Map<String, Object> source = unfinishedAttemptId != null
+                    ? queryOptional("""
+                        SELECT COALESCE(a.game_id,a.attempt_id) AS game_id,a.puzzle_id,a.values_snapshot,
+                               a.progress_json,a.move_count,a.player_tag,a.status,a.wheel_notes
+                        FROM attempts a JOIN attempts requested
+                            ON COALESCE(a.game_id,a.attempt_id)=COALESCE(requested.game_id,requested.attempt_id)
+                        LEFT JOIN current_game c ON c.attempt_id=a.attempt_id
+                        WHERE requested.attempt_id=? AND a.status <> 'COMPLETED'
+                        AND NOT EXISTS (
+                            SELECT 1 FROM attempts completed WHERE completed.status='COMPLETED'
+                            AND COALESCE(completed.game_id,completed.attempt_id)=COALESCE(a.game_id,a.attempt_id)
+                        )
+                        ORDER BY CASE WHEN c.attempt_id IS NOT NULL THEN 0 ELSE 1 END,
+                                 a.updated_at DESC,a.attempt_id DESC
+                        FETCH FIRST 1 ROW ONLY FOR UPDATE
+                        """, unfinishedAttemptId.toString())
+                    : id.equals("current")
                     ? queryOptional("""
                         SELECT COALESCE(a.game_id,a.attempt_id) AS game_id,a.puzzle_id,a.values_snapshot,a.progress_json,a.move_count,a.player_tag,a.status,a.wheel_notes
                         FROM current_game c JOIN attempts a ON a.attempt_id=c.attempt_id
                         WHERE a.status <> 'COMPLETED' FOR UPDATE
                         """)
                     : queryOptional("SELECT * FROM saved_games WHERE game_id=? FOR UPDATE", id);
-            if (source == null) throw ApiException.notFound("Saved game not found");
+            if (source == null) throw ApiException.notFound(unfinishedAttemptId == null
+                    ? "Saved game not found" : "Unfinished game not found or already completed");
             int[] values = intArray(text(source.get("VALUES_SNAPSHOT")));
             GameProgress progress = progress(source, values.length);
             progress.timerProcessId = null;
@@ -529,7 +759,8 @@ public final class AttemptService {
                 puzzle.settings(),
                 cellPolygons(puzzle.definition()),
                 (String) attempt.get("PLAYER_TAG"),
-                attempt.get("WHEEL_NOTES") == null ? null : intArray(text(attempt.get("WHEEL_NOTES"))));
+                attempt.get("WHEEL_NOTES") == null ? null : intArray(text(attempt.get("WHEEL_NOTES"))),
+                PuzzleCode.encode(puzzle.definition(), puzzle.settings(), store));
     }
 
     private static double[][] cellPolygons(PuzzleDefinition definition) {

@@ -8,6 +8,7 @@ import { contactRuleDescription, shapeLabel } from "../shapes";
 import { useI18n } from "vue-i18n";
 import { difficultyLabel, presetSizes, boardSizeLabel } from "../i18n";
 import PlayerPicker from "../components/PlayerPicker.vue";
+import PuzzleShare from "../components/PuzzleShare.vue";
 import { dataRequest, loadPlayers, settingsSchema } from "../dataApi";
 const game = useGameStore();
 const { t, locale } = useI18n();
@@ -18,6 +19,11 @@ const saves = ref<ReturnType<typeof savedGamesSchema.parse>>([]);
 const savesOpen = ref(false);
 const savesBusy = ref(false);
 const savesError = ref("");
+const shareCode = ref("");
+async function openCode() {
+  if (await game.loadFromCode(shareCode.value.trim(), setupPlayer.value))
+    await router.push("/play");
+}
 const setupPlayer = ref(
   game.attempt?.playerTag ?? data.settings?.playerTag ?? game.playerTag,
 );
@@ -146,6 +152,28 @@ function pickPlayer(player: string) {
         <h3 id="saved-games-title">{{ t("setupView.savedGames") }}</h3>
         <button @click="savesOpen = false">{{ t("common.close") }}</button>
       </div>
+      <form class="data-form" @submit.prevent="openCode">
+        <label>
+          {{ t("sharing.fromCode") }}
+          <textarea
+            v-model="shareCode"
+            rows="3"
+            maxlength="8192"
+            :disabled="game.pending"
+          />
+        </label>
+        <p>{{ t("sharing.newGame") }}</p>
+        <button
+          :disabled="
+            !shareCode.trim() ||
+            game.pending ||
+            !game.connected ||
+            game.outcomeUnknown
+          "
+        >
+          {{ t("sharing.load") }}
+        </button>
+      </form>
       <p v-if="savesError" class="error" role="alert">{{ savesError }}</p>
       <p v-if="savesBusy" role="status">{{ t("setupView.loadingSaves") }}</p>
       <p v-else-if="!saves.length && !savesError">
@@ -166,8 +194,11 @@ function pickPlayer(player: string) {
               }}<template v-if="save.difficulty">
                 · {{ difficultyLabel(save.difficulty) }}</template
               >
-              · {{ save.assisted ? t("common.assisted") : t("common.pure") }}
+              · {{ save.assisted ? t("common.assisted") : t("common.pure") }} ·
+              {{ t("sharing.initialClues") }} :
+              {{ save.initialClueCount ?? "—" }}
             </p>
+            <PuzzleShare v-if="save.shareCode" :code="save.shareCode" />
           </div>
           <div class="save-actions">
             <button

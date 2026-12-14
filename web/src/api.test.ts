@@ -38,6 +38,32 @@ export const fixture = {
 };
 
 describe("v1 HTTP contracts", () => {
+  it("accepts one puzzle-code source and rejects missing or competing sources", () => {
+    const request = {
+      requestId: "code-request",
+      editorSessionId: fixture.editorSessionId,
+      shareCode: " TW1.payload.checksum ",
+    };
+    expect(creationSchema.parse(request).shareCode).toBe(
+      "TW1.payload.checksum",
+    );
+    expect(
+      creationSchema.safeParse({ ...request, shareCode: " " }).success,
+    ).toBe(false);
+    expect(
+      creationSchema.safeParse({ ...request, shareCode: "a".repeat(8193) })
+        .success,
+    ).toBe(false);
+    expect(
+      creationSchema.safeParse({
+        ...request,
+        restartAttemptId: fixture.attemptId,
+      }).success,
+    ).toBe(false);
+    expect(
+      creationSchema.safeParse({ ...request, shareCode: undefined }).success,
+    ).toBe(false);
+  });
   it.each(difficulties)(
     "accepts %s throughout generation and attempt metadata",
     (difficulty) => {

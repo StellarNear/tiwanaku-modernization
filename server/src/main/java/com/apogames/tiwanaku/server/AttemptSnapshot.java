@@ -17,7 +17,8 @@ public record AttemptSnapshot(
         HistoryEntry.PuzzleSettings puzzleSettings,
         double[][] cellPolygons,
         String playerTag,
-        int[] wheelNotes) {
+        int[] wheelNotes,
+        String shareCode) {
     public record ProgressSnapshot(
             int[] notes, long elapsedMillis, boolean started, boolean replay,
             int valueEntryCount, Integer wrongEntryCount, int candidateRequests, int explanationRequests,

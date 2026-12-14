@@ -30,6 +30,10 @@ public final class GameProgress {
     public List<Frame> undo = new ArrayList<>();
     public List<Frame> redo = new ArrayList<>();
     public Integer valueEditCell;
+    // Consecutive clicks on one cell are a single entry judged on the value where the player stops.
+    public Integer cycleEntryCell;
+    public boolean cycleEntryCounted;
+    public boolean cycleEntryWrong;
     public Frame checkpoint;
     public int[] conflicts = new int[0];
     public int[] candidates = new int[0];
@@ -122,6 +126,9 @@ public final class GameProgress {
 
     public void edit(PuzzleDefinition puzzle, int[] solution, int[] values, int[] wheelNotes, AttemptCommand command) {
         int cell = command.cellIndex() == null ? -1 : command.cellIndex();
+        boolean cycling = command.type() == AttemptCommand.CommandType.CYCLE_VALUE;
+        boolean continuingCycle = cycling && cycleEntryCell != null && cycleEntryCell == cell;
+        if (!continuingCycle) cycleEntryCell = null;
         helpMessage = "";
         obviousCell = null;
         switch (command.type()) {
@@ -165,9 +172,19 @@ public final class GameProgress {
                     } else {
                         directValueEntryUsed = true;
                     }
+                    if (continuingCycle && cycleEntryCounted) {
+                        valueEntryCount--;
+                        if (cycleEntryWrong) wrongEntryCount--;
+                    }
+                    boolean wrong = value != 0 && value != solution[cell];
                     if (value != 0) {
                         valueEntryCount++;
-                        if (value != solution[cell]) wrongEntryCount++;
+                        if (wrong) wrongEntryCount++;
+                    }
+                    if (cycling) {
+                        cycleEntryCell = cell;
+                        cycleEntryCounted = value != 0;
+                        cycleEntryWrong = wrong;
                     }
                 }
             }

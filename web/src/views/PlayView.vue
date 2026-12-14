@@ -6,6 +6,7 @@ import { useGameStore } from "../stores/game";
 import { useDataStore } from "../stores/data";
 import TerrainBoard from "../components/TerrainBoard.vue";
 import PlayerPicker from "../components/PlayerPicker.vue";
+import PuzzleShare from "../components/PuzzleShare.vue";
 import { biomes } from "../terrain";
 import { contactRuleDescription, shapeLabel } from "../shapes";
 import { boardSizeLabel, difficultyLabel } from "../i18n";
@@ -569,6 +570,10 @@ onUnmounted(() => {
           <button @click="help?.showModal()">
             {{ t("playView.rulesHelp") }}
           </button>
+          <PuzzleShare
+            v-if="game.attempt.shareCode"
+            :code="game.attempt.shareCode"
+          />
           <p v-if="game.attempt.status === 'COMPLETED'" class="completion">
             {{
               t("playView.completion", {

@@ -64,6 +64,64 @@ async function connectedStore() {
 }
 
 describe("Java-authoritative snapshot store", () => {
+  it("resumes an unfinished snapshot and reconciles an uncertain load with the same request", async () => {
+    const game = await connectedStore();
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ detail: "Temporary failure" }, { status: 500 }),
+    );
+    expect(await game.loadUnfinishedGame(fixture.attemptId)).toBe(false);
+    const originalBody = fetchMock.mock.calls[2][1]?.body;
+    const path = `/api/v1/saves/unfinished/${fixture.attemptId}/load`;
+    expect(fetchMock.mock.calls[2][0]).toBe(path);
+    expect(game.outcomeUnknown).toBe(true);
+    fetchMock
+      .mockResolvedValueOnce(Response.json(bootstrap))
+      .mockResolvedValueOnce(Response.json(fixture));
+    await game.connect();
+    expect(game.connected).toBe(true);
+    expect(game.outcomeUnknown).toBe(true);
+    const resumed = {
+      ...fixture,
+      attemptId: crypto.randomUUID(),
+      status: "SUSPENDED",
+    };
+    fetchMock.mockResolvedValueOnce(Response.json(resumed));
+    await game.resolvePending();
+    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe(path);
+    expect(fetchMock.mock.calls.at(-1)?.[1]?.body).toBe(originalBody);
+    expect(game.outcomeUnknown).toBe(false);
+    expect(game.attempt?.attemptId).toBe(resumed.attemptId);
+    expect(game.attempt?.status).toBe("SUSPENDED");
+  });
+  it("loads a shared starting board for the selected player through the recoverable creation flow", async () => {
+    const game = await connectedStore();
+    const attemptId = crypto.randomUUID();
+    const shareCode = "TW1.payload.checksum";
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ ...fixture, attemptId, shareCode, playerTag: "ABC" }),
+    );
+    expect(await game.loadFromCode(shareCode, "ABC")).toBe(true);
+    expect(fetchMock.mock.calls[2][0]).toBe("/api/v1/attempts");
+    expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body))).toMatchObject({
+      shareCode,
+      playerTag: "ABC",
+      editorSessionId: fixture.editorSessionId,
+    });
+    expect(game.attempt?.shareCode).toBe(shareCode);
+    expect(sessionStorage.getItem("tiwanaku.attemptId")).toBe(attemptId);
+    expect(game.selectedCell).toBeUndefined();
+  });
+
+  it("keeps the current game and reports a rejected puzzle code", async () => {
+    const game = await connectedStore();
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ detail: "Invalid puzzle code" }, { status: 400 }),
+    );
+    expect(await game.loadFromCode("invalid-code", "")).toBe(false);
+    expect(game.attempt?.attemptId).toBe(fixture.attemptId);
+    expect(game.errorMessage).toContain("Invalid puzzle code");
+    expect(game.outcomeUnknown).toBe(false);
+  });
   it("requests hints without a selection and treats returned hints as fixed cells", async () => {
     const game = await connectedStore();
     game.selectedCell = undefined;

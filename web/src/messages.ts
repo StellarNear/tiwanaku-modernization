@@ -1,5 +1,18 @@
 // vue-i18n reserves { } @ $ | in messages; named placeholders use {name}.
 export const en = {
+  sharing: {
+    title: "Puzzle code",
+    description:
+      "Share this code to play the exact same starting board, without your progress.",
+    copy: "Copy code",
+    copied: "Code copied.",
+    copyFailed: "Automatic copy failed. Select the code and copy it manually.",
+    fromCode: "From a puzzle code",
+    newGame:
+      "Starts a fresh game for the selected player and replaces the automatic current game. Manual saves are kept.",
+    load: "Load code",
+    initialClues: "Starting clues",
+  },
   setup: "New puzzle",
   play: "Play",
   history: "History",
@@ -347,6 +360,21 @@ export const en = {
     hallOfFame: "Hall of Fame",
     hallOfShame: "Hall of Shame",
     allBoard: "All board",
+    unfinished: "Unfinished",
+    unfinishedDescription:
+      "Unfinished games with at least 20% filled, including those replaced by another game. Progress excludes starting clues and does not check answers. On startup, games below 20% are deleted except the current game and manual saves. Resume replaces the current game.",
+    deleteUnfinished: "Permanently delete unfinished game",
+    confirmDeleteUnfinished:
+      "Permanently delete this game, all its resumed copies and manual saves? Its grid is removed only if no other game uses it. This cannot be undone; keep the puzzle code or a database backup first. If this is the current game, it will also be removed.",
+    unfinishedDeleted: "Game and its saved progress permanently deleted.",
+    unfinishedProgress: "{filled} / {total} filled · {percent} %",
+    unfinishedCount: "{count} unfinished games",
+    noUnfinished: "No unfinished games match these filters.",
+    resumeUnfinished: "Resume game",
+    colProgress: "Progress",
+    lastActivity: "Last activity",
+    leastTime: "Least elapsed time",
+    mostTime: "Most elapsed time",
     allDescription:
       "All completed games: pure and assisted games, with combined statistics for the selected filters.",
     assistedDescription:
@@ -425,7 +453,7 @@ export const en = {
     exportData: "Export history and settings",
     fullBackup: "Download full database backup",
     backupNote:
-      "Logical JSON exports contain history/settings, not playable boards or unfinished attempts. Full ZIP backups preserve the entire database. Keep originals; restore ZIPs into a separate directory with Java stopped.",
+      "Logical JSON exports contain history, settings and available starting-board codes, but not saved progress or unfinished attempts. Full ZIP backups preserve the entire database. Keep originals; restore ZIPs into a separate directory with Java stopped.",
     importFormat: "Import format",
     formatLegacy: "Legacy scores (delimited or desktop XML)",
     formatLogical: "Tiwanaku history/settings JSON",
@@ -450,6 +478,20 @@ export const en = {
 export type MessageSchema = typeof en;
 
 export const fr: MessageSchema = {
+  sharing: {
+    title: "Code de la grille",
+    description:
+      "Partagez ce code pour jouer exactement la même grille de départ, sans votre progression.",
+    copy: "Copier le code",
+    copied: "Code copié.",
+    copyFailed:
+      "Copie automatique impossible. Sélectionnez le code et copiez-le manuellement.",
+    fromCode: "Depuis un code de grille",
+    newGame:
+      "Démarre une nouvelle partie pour le joueur sélectionné et remplace la partie automatique en cours. Les sauvegardes manuelles sont conservées.",
+    load: "Charger le code",
+    initialClues: "Indices de départ",
+  },
   setup: "Nouvelle partie",
   play: "Jouer",
   history: "Historique",
@@ -811,6 +853,22 @@ export const fr: MessageSchema = {
     hallOfFame: "Tableau d'honneur",
     hallOfShame: "Mur de la honte",
     allBoard: "Tous les résultats",
+    unfinished: "Non terminées",
+    unfinishedDescription:
+      "Parties non terminées remplies à au moins 20 %, y compris celles remplacées par une autre partie. L'avancement exclut les indices de départ et ne vérifie pas les réponses. Au démarrage, les parties sous 20 % sont supprimées, sauf la partie en cours et les sauvegardes manuelles. Reprendre remplace la partie en cours.",
+    deleteUnfinished: "Supprimer définitivement la partie non terminée",
+    confirmDeleteUnfinished:
+      "Supprimer définitivement cette partie, toutes ses reprises et ses sauvegardes manuelles ? La grille n'est supprimée que si aucune autre partie ne l'utilise. Cette action est irréversible : conservez d'abord le code de la grille ou une sauvegarde complète. Si c'est la partie en cours, elle sera également supprimée.",
+    unfinishedDeleted:
+      "Partie et progression sauvegardée supprimées définitivement.",
+    unfinishedProgress: "{filled} / {total} cases remplies · {percent} %",
+    unfinishedCount: "{count} parties non terminées",
+    noUnfinished: "Aucune partie non terminée ne correspond à ces filtres.",
+    resumeUnfinished: "Reprendre la partie",
+    colProgress: "Avancement",
+    lastActivity: "Dernière activité",
+    leastTime: "Temps écoulé croissant",
+    mostTime: "Temps écoulé décroissant",
     allDescription:
       "Toutes les parties terminées, avec et sans aide, avec des statistiques combinées pour les filtres choisis.",
     assistedDescription:
@@ -891,7 +949,7 @@ export const fr: MessageSchema = {
     exportData: "Exporter l'historique et les paramètres",
     fullBackup: "Télécharger une sauvegarde complète de la base",
     backupNote:
-      "Les exports JSON contiennent l'historique et les paramètres, pas les grilles jouables ni les parties en cours. Les sauvegardes ZIP complètes conservent toute la base. Gardez les originaux ; restaurez les ZIP dans un dossier séparé, jeu arrêté.",
+      "Les exports JSON contiennent l'historique, les paramètres et les codes de grilles de départ disponibles, mais pas la progression sauvegardée ni les parties en cours. Les sauvegardes ZIP complètes conservent toute la base. Gardez les originaux ; restaurez les ZIP dans un dossier séparé, jeu arrêté.",
     importFormat: "Format d'import",
     formatLegacy: "Anciens scores (texte délimité ou XML bureau)",
     formatLogical: "JSON historique/paramètres Tiwanaku",

@@ -101,6 +101,7 @@ export const attemptSchema = z
     moveCount: integer,
     playerTag: z.string().nullable().optional(),
     wheelNotes: z.array(integer.max(9)).max(240).nullable().optional(),
+    shareCode: z.string().min(1).max(8192).optional(),
     progress: progressSchema,
     puzzleSettings: z
       .object({
@@ -248,6 +249,7 @@ export const creationSchema = z
     requestId: identifier,
     generationJobId: z.uuid().optional(),
     restartAttemptId: z.uuid().optional(),
+    shareCode: z.string().trim().min(1).max(8192).optional(),
     editorSessionId: editorSession,
     playerTag: z
       .string()
@@ -256,10 +258,14 @@ export const creationSchema = z
   })
   .refine(
     (value) =>
-      Boolean(value.generationJobId) !== Boolean(value.restartAttemptId),
-    "Choose generation or restart",
+      [value.generationJobId, value.restartAttemptId, value.shareCode].filter(
+        (source) => source !== undefined,
+      ).length === 1,
+    "Choose generation, restart or puzzle code",
   );
 export const savedGameSchema = z.strictObject({
+  initialClueCount: integer.max(240).optional(),
+  shareCode: z.string().min(1).max(8192).optional(),
   id: z.union([z.literal("current"), z.uuid()]),
   current: z.boolean(),
   attemptId: z.uuid().nullable(),
@@ -378,7 +384,7 @@ export async function request<T>(
     await fetch(path, {
       ...init,
       headers,
-      signal: AbortSignal.timeout(5_000),
+      signal: init.signal ?? AbortSignal.timeout(5_000),
     }),
     schema,
   );

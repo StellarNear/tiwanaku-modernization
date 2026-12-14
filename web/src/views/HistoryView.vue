@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import type { z } from "zod";
 import {
@@ -13,17 +14,26 @@ import {
   previewSchema,
   sourceSchema,
   type HistoryEntry,
+  unfinishedGamesSchema,
+  deletedUnfinishedSchema,
+  type UnfinishedGame,
 } from "../dataApi";
 import { loadBootstrap, HttpError } from "../api";
 import { useDataStore } from "../stores/data";
 import { formatElapsed } from "../historyPresentation";
 import PlayerPicker from "../components/PlayerPicker.vue";
+import PuzzleShare from "../components/PuzzleShare.vue";
 import { shapeLabel } from "../shapes";
 import { boardSizeLabel, difficultyLabel, presetSizes } from "../i18n";
 import { difficulties, tileShapes } from "../api";
+import { useGameStore } from "../stores/game";
 const { t, locale } = useI18n();
+const game = useGameStore();
+const router = useRouter();
 const settings = useDataStore();
 const history = ref<z.infer<typeof historySchema>>();
+const unfinished = ref(false);
+const unfinishedGames = ref<UnfinishedGame[]>([]);
 const busy = ref(false),
   error = ref(""),
   message = ref("");
@@ -53,8 +63,78 @@ function accuracy(entry: HistoryEntry) {
 function boardLabel(size: string) {
   return boardSizeLabel(size);
 }
+const filteredUnfinished = computed(() =>
+  unfinishedGames.value
+    .filter(
+      (entry) =>
+        (!player.value || entry.playerTag === player.value) &&
+        (!mapSize.value ||
+          `${entry.columns}x${entry.rows}` === mapSize.value) &&
+        (!shape.value || entry.shape === shape.value) &&
+        (!difficulty.value ||
+          (entry.difficulty ?? "unknown") === difficulty.value),
+    )
+    .sort((first, second) => {
+      const firstValue = sort.value.startsWith("time")
+        ? first.elapsedMillis
+        : first.updatedMillis;
+      const secondValue = sort.value.startsWith("time")
+        ? second.elapsedMillis
+        : second.updatedMillis;
+      if (firstValue === null)
+        return secondValue === null
+          ? first.gameId.localeCompare(second.gameId)
+          : 1;
+      if (secondValue === null) return -1;
+      return (
+        (sort.value.endsWith("desc")
+          ? secondValue - firstValue
+          : firstValue - secondValue) ||
+        first.gameId.localeCompare(second.gameId)
+      );
+    }),
+);
+function selectLeaderboard(value: string) {
+  unfinished.value = value === "unfinished";
+  if (!unfinished.value) assistance.value = value;
+  editing.value = undefined;
+}
+function progressLabel(entry: UnfinishedGame) {
+  return t("historyView.unfinishedProgress", {
+    filled: entry.filledCells,
+    total: entry.editableCells,
+    percent:
+      entry.editableCells === 0
+        ? "—"
+        : Math.floor((entry.filledCells * 100) / entry.editableCells),
+  });
+}
+async function resumeUnfinished(entry: UnfinishedGame) {
+  await operation(async () => {
+    if (!(await game.loadUnfinishedGame(entry.attemptId))) {
+      error.value = game.errorMessage || t("historyView.operationFailed");
+      return;
+    }
+    await router.push("/play");
+  }, true);
+}
+async function deleteUnfinished(entry: UnfinishedGame) {
+  if (!window.confirm(t("historyView.confirmDeleteUnfinished"))) return;
+  await operation(async () => {
+    const deleted = await dataRequest(
+      `/api/v1/saves/unfinished/${entry.gameId}?confirmed=true`,
+      deletedUnfinishedSchema,
+      { method: "DELETE" },
+    );
+    const currentId = game.attempt?.attemptId;
+    if (currentId && deleted.deletedAttemptIds.includes(currentId))
+      game.forgetCurrent(currentId);
+    unfinishedGames.value = deleted.entries;
+    message.value = t("historyView.unfinishedDeleted");
+  }, true);
+}
 watch(
-  [player, mapSize, shape, difficulty, assistance, sort],
+  [player, mapSize, shape, difficulty, assistance, sort, unfinished],
   () => void refresh(),
 );
 watch([source, format], () => {
@@ -80,6 +160,22 @@ async function operation(action: () => Promise<void>, mutation = false) {
   }
 }
 async function fetchHistory() {
+  if (unfinished.value) {
+    const entries = await dataRequest(
+      "/api/v1/saves/unfinished",
+      unfinishedGamesSchema,
+    );
+    unfinishedGames.value = entries;
+    history.value = undefined;
+    playerOptions.value = playersFrom(
+      [],
+      entries.map((entry) => entry.playerTag ?? ""),
+    );
+    knownSizes.value = [
+      ...new Set(entries.map((entry) => `${entry.columns}x${entry.rows}`)),
+    ].sort();
+    return;
+  }
   const filters = {
     player: player.value,
     mapSize: mapSize.value,
@@ -300,28 +396,39 @@ onMounted(() => void refresh());
       :aria-label="t('historyView.leaderboard')"
     >
       <button
-        :aria-pressed="assistance === 'unassisted'"
-        @click="assistance = 'unassisted'"
+        :aria-pressed="!unfinished && assistance === 'unassisted'"
+        @click="selectLeaderboard('unassisted')"
       >
         {{ t("historyView.hallOfFame") }}
       </button>
       <button
-        :aria-pressed="assistance === 'assisted'"
-        @click="assistance = 'assisted'"
+        :aria-pressed="!unfinished && assistance === 'assisted'"
+        @click="selectLeaderboard('assisted')"
       >
         {{ t("historyView.hallOfShame") }}
       </button>
-      <button :aria-pressed="assistance === ''" @click="assistance = ''">
+      <button
+        :aria-pressed="!unfinished && assistance === ''"
+        @click="selectLeaderboard('')"
+      >
         {{ t("historyView.allBoard") }}
+      </button>
+      <button
+        :aria-pressed="unfinished"
+        @click="selectLeaderboard('unfinished')"
+      >
+        {{ t("historyView.unfinished") }}
       </button>
     </div>
     <p>
       {{
-        assistance === ""
-          ? t("historyView.allDescription")
-          : assistance === "assisted"
-            ? t("historyView.assistedDescription")
-            : t("historyView.pureDescription")
+        unfinished
+          ? t("historyView.unfinishedDescription")
+          : assistance === ""
+            ? t("historyView.allDescription")
+            : assistance === "assisted"
+              ? t("historyView.assistedDescription")
+              : t("historyView.pureDescription")
       }}
     </p>
     <p v-if="busy" role="status">{{ t("historyView.busy") }}</p>
@@ -377,13 +484,19 @@ onMounted(() => void refresh());
         }}<select v-model="sort" :aria-label="t('historyView.sort')">
           <option value="date-desc">{{ t("historyView.newest") }}</option>
           <option value="date-asc">{{ t("historyView.oldest") }}</option>
-          <option value="time-asc">{{ t("historyView.fastest") }}</option>
-          <option value="time-desc">{{ t("historyView.slowest") }}</option>
+          <option value="time-asc">
+            {{
+              t(unfinished ? "historyView.leastTime" : "historyView.fastest")
+            }}
+          </option>
+          <option value="time-desc">
+            {{ t(unfinished ? "historyView.mostTime" : "historyView.slowest") }}
+          </option>
         </select></label
       >
     </form>
     <div
-      v-if="history"
+      v-if="history && !unfinished"
       class="history-summary"
       :aria-label="t('historyView.summary')"
     >
@@ -406,10 +519,13 @@ onMounted(() => void refresh());
         }}</strong>
       </div>
     </div>
-    <p v-if="history && !history.entries.length">
+    <p v-if="!unfinished && history && !history.entries.length">
       {{ t("historyView.noMatches") }}
     </p>
-    <div v-if="history?.entries.length" class="history-table-wrap">
+    <div
+      v-if="!unfinished && history?.entries.length"
+      class="history-table-wrap"
+    >
       <table class="history-table">
         <caption>
           {{
@@ -423,6 +539,7 @@ onMounted(() => void refresh());
             <th>{{ t("historyView.colTiles") }}</th>
             <th>{{ t("historyView.colDifficulty") }}</th>
             <th class="num">{{ t("historyView.colMaxRegion") }}</th>
+            <th class="num">{{ t("sharing.initialClues") }}</th>
             <th class="num">{{ t("historyView.colTime") }}</th>
             <th class="num">{{ t("historyView.colAccuracy") }}</th>
             <th class="num">{{ t("historyView.colClicks") }}</th>
@@ -470,6 +587,7 @@ onMounted(() => void refresh());
             <td class="num">
               {{ entry.puzzleSettings?.maxRegionSize ?? "—" }}
             </td>
+            <td class="num">{{ entry.initialClueCount ?? "—" }}</td>
             <td class="num">
               <strong>{{ formatElapsed(entry.elapsedMillis) }}</strong>
             </td>
@@ -492,6 +610,7 @@ onMounted(() => void refresh());
               }}
             </td>
             <td>
+              <PuzzleShare v-if="entry.shareCode" :code="entry.shareCode" />
               <button
                 class="icon-button"
                 :disabled="busy"
@@ -506,6 +625,84 @@ onMounted(() => void refresh());
         </tbody>
       </table>
     </div>
+    <template v-if="unfinished">
+      <p>
+        {{
+          t("historyView.unfinishedCount", { count: filteredUnfinished.length })
+        }}
+      </p>
+      <p v-if="!busy && !filteredUnfinished.length">
+        {{ t("historyView.noUnfinished") }}
+      </p>
+      <div v-if="filteredUnfinished.length" class="history-table-wrap">
+        <table class="history-table unfinished-table">
+          <caption>
+            {{
+              t("historyView.unfinished")
+            }}
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">{{ t("historyView.colPlayer") }}</th>
+              <th scope="col">{{ t("historyView.colBoard") }}</th>
+              <th scope="col">{{ t("historyView.colTiles") }}</th>
+              <th scope="col">{{ t("historyView.colDifficulty") }}</th>
+              <th scope="col" class="num">{{ t("sharing.initialClues") }}</th>
+              <th scope="col">{{ t("historyView.colProgress") }}</th>
+              <th scope="col" class="num">{{ t("historyView.colTime") }}</th>
+              <th scope="col">{{ t("historyView.lastActivity") }}</th>
+              <th scope="col">{{ t("historyView.colActions") }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="entry in filteredUnfinished"
+              :key="entry.gameId"
+              :data-game-id="entry.gameId"
+            >
+              <td>{{ entry.playerTag || t("common.na") }}</td>
+              <td>{{ boardLabel(`${entry.columns}x${entry.rows}`) }}</td>
+              <td>{{ shapeLabel(entry.shape) }}</td>
+              <td>{{ difficultyLabel(entry.difficulty) }}</td>
+              <td class="num">{{ entry.initialClueCount }}</td>
+              <td>{{ progressLabel(entry) }}</td>
+              <td class="num">{{ formatElapsed(entry.elapsedMillis) }}</td>
+              <td>
+                {{ new Date(entry.updatedMillis).toLocaleString(locale) }}
+              </td>
+              <td>
+                <button
+                  :disabled="
+                    busy ||
+                    game.pending ||
+                    !game.connected ||
+                    game.outcomeUnknown
+                  "
+                  @click="resumeUnfinished(entry)"
+                >
+                  {{ t("historyView.resumeUnfinished") }}
+                </button>
+                <PuzzleShare :code="entry.shareCode" />
+                <button
+                  class="icon-button"
+                  :disabled="
+                    busy ||
+                    game.pending ||
+                    !game.connected ||
+                    game.outcomeUnknown
+                  "
+                  :aria-label="t('historyView.deleteUnfinished')"
+                  :title="t('historyView.deleteUnfinished')"
+                  @click="deleteUnfinished(entry)"
+                >
+                  ✕
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </template>
     <h3>{{ t("historyView.backupsTitle") }}</h3>
     <div class="play-toolbar">
       <button :disabled="busy" @click="exportData">

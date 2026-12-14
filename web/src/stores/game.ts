@@ -256,6 +256,9 @@ export const useGameStore = defineStore("game", () => {
       const snapshot = await request(bootstrap.value, path, attemptSchema, {
         method: "POST",
         body,
+        // A shared board can spend five seconds verifying uniqueness.
+        signal:
+          path === "/api/v1/attempts" ? AbortSignal.timeout(15_000) : undefined,
       });
       clearUncertain();
       return snapshot;
@@ -343,7 +346,7 @@ export const useGameStore = defineStore("game", () => {
           uncertain = { path: parsed.path, body: parsed.body };
           outcomeUnknown.value = true;
         } else if (
-          /^\/api\/v1\/saves\/(?:current|[a-f0-9-]{36})\/load$/.test(
+          /^\/api\/v1\/saves\/(?:current|[a-f0-9-]{36}|unfinished\/[a-f0-9-]{36})\/load$/.test(
             parsed.path,
           )
         ) {
@@ -819,7 +822,12 @@ export const useGameStore = defineStore("game", () => {
     }
   }
 
-  async function loadSavedGame(id: string): Promise<boolean> {
+  async function loadGame(
+    source:
+      | { id: string }
+      | { attemptId: string }
+      | { shareCode: string; playerTag: string },
+  ): Promise<boolean> {
     if (
       !bootstrap.value ||
       !connected.value ||
@@ -829,14 +837,26 @@ export const useGameStore = defineStore("game", () => {
       return false;
     if ((notesWrite && !(await notesWrite)) || notesFailed) return false;
     pending.value = true;
+    errorMessage.value = "";
     ++epoch;
     try {
       const snapshot = await mutate(
-        `/api/v1/saves/${id}/load`,
-        jsonBody(saveLoadSchema, {
-          requestId: crypto.randomUUID(),
-          editorSessionId,
-        }),
+        "id" in source
+          ? `/api/v1/saves/${source.id}/load`
+          : "attemptId" in source
+            ? `/api/v1/saves/unfinished/${source.attemptId}/load`
+            : "/api/v1/attempts",
+        "shareCode" in source
+          ? jsonBody(creationSchema, {
+              requestId: crypto.randomUUID(),
+              editorSessionId,
+              shareCode: source.shareCode,
+              playerTag: source.playerTag,
+            })
+          : jsonBody(saveLoadSchema, {
+              requestId: crypto.randomUUID(),
+              editorSessionId,
+            }),
       );
       sessionStorage.setItem(attemptKey, snapshot.attemptId);
       selectedCell.value = undefined;
@@ -903,7 +923,10 @@ export const useGameStore = defineStore("game", () => {
     startPuzzle,
     cancelGeneration,
     saveGame,
-    loadSavedGame,
+    loadSavedGame: (id: string) => loadGame({ id }),
+    loadUnfinishedGame: (attemptId: string) => loadGame({ attemptId }),
+    loadFromCode: (shareCode: string, playerTag: string) =>
+      loadGame({ shareCode, playerTag }),
     forgetCurrent,
     enterValue: (value: number) =>
       command(

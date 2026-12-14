@@ -24,6 +24,7 @@ public final class SavedGameController {
                               @NotBlank @Size(min = 16, max = 128) String editorSessionId) { }
     public record WheelNotesRequest(@NotBlank @Size(min = 16, max = 128) String editorSessionId,
                                     @NotNull int[] notes) { }
+    public record DeletedUnfinished(List<String> deletedAttemptIds, List<AttemptService.UnfinishedGame> entries) { }
 
     @PostMapping("/attempts/{id}/wheel-notes")
     public AttemptSnapshot wheelNotes(@PathVariable("id") UUID id, @Valid @RequestBody WheelNotesRequest request) {
@@ -32,6 +33,21 @@ public final class SavedGameController {
 
     @GetMapping
     public List<AttemptService.SavedGame> list() { return attempts.savedGames(); }
+
+    @GetMapping("/unfinished")
+    public List<AttemptService.UnfinishedGame> unfinished() { return attempts.unfinishedGames(); }
+
+    @PostMapping("/unfinished/{id}/load")
+    public AttemptSnapshot loadUnfinished(@PathVariable("id") UUID id, @Valid @RequestBody LoadRequest request) {
+        return attempts.loadUnfinishedGame(id, request);
+    }
+
+    @DeleteMapping("/unfinished/{id}")
+    public DeletedUnfinished deleteUnfinished(@PathVariable("id") UUID id, @RequestParam("confirmed") boolean confirmed) {
+        if (!confirmed) throw ApiException.badRequest("Permanent unfinished game deletion requires confirmation");
+        var deleted = attempts.deleteUnfinishedGame(id);
+        return new DeletedUnfinished(deleted, attempts.unfinishedGames());
+    }
 
     @PostMapping("/attempts/{id}")
     public List<AttemptService.SavedGame> save(@PathVariable("id") UUID id, @Valid @RequestBody SaveRequest request) {

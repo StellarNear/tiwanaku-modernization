@@ -9,6 +9,7 @@ import {
   bootstrapSchema,
   jobSchema,
   resultSchema,
+  savedGamesSchema,
 } from "../src/api";
 import { settingsSnapshotSchema } from "../src/dataApi";
 
@@ -87,6 +88,214 @@ async function openGame(
   await expect(page.locator(".board-meta")).toContainText("READY");
   return { board, headers, editorSessionId };
 }
+
+test("unfinished cross permanently deletes the current game and manual save only after confirmation", async ({
+  page,
+  request,
+}) => {
+  const { board, editorSessionId } = await openGame(page, request, 2, 1);
+  const cell = board.givens.indexOf(0);
+  await page.locator(".cell").nth(cell).focus();
+  await page.keyboard.press(String(board.givens[1 - cell]));
+  await expect(page.locator(".board-meta")).toContainText("PLAYING");
+  await page.getByRole("button", { name: "Save game", exact: true }).click();
+  const save = page.getByRole("dialog", { name: "Save game" });
+  await save.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(save).not.toBeVisible();
+  await page
+    .getByLabel("Main navigation")
+    .getByRole("link", { name: "History", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Unfinished", exact: true }).click();
+  const row = page.locator(`[data-game-id="${board.attemptId}"]`);
+  await expect(row).toHaveCount(1);
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await row
+    .getByRole("button", {
+      name: "Permanently delete unfinished game",
+      exact: true,
+    })
+    .click();
+  await expect(row).toHaveCount(1);
+  page.once("dialog", (dialog) => dialog.accept());
+  await row
+    .getByRole("button", {
+      name: "Permanently delete unfinished game",
+      exact: true,
+    })
+    .click();
+  await expect(row).toHaveCount(0);
+  await expect(
+    page.getByText("Game and its saved progress permanently deleted.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  expect(
+    (
+      await request.get(
+        `/api/v1/attempts/${board.attemptId}?editorSessionId=${editorSessionId}`,
+      )
+    ).status(),
+  ).toBe(404);
+  const saves = savedGamesSchema.parse(
+    await (await request.get("/api/v1/saves")).json(),
+  );
+  expect(
+    saves.some(
+      (entry) => entry.id === board.attemptId || entry.id === "current",
+    ),
+  ).toBe(false);
+  await page
+    .getByLabel("Main navigation")
+    .getByRole("link", { name: "New puzzle" })
+    .click();
+  await expect(
+    page.getByRole("link", { name: "Return to saved game" }),
+  ).toHaveCount(0);
+});
+
+test("unfinished leaderboard resumes a replaced game without exposing accuracy and removes completed games", async ({
+  page,
+  request,
+}) => {
+  const { board } = await openGame(page, request, 2, 1);
+  const cell = board.givens.indexOf(0);
+  const wrongValue = board.givens[1 - cell];
+  await page.locator(".cell").nth(cell).focus();
+  await page.keyboard.press(String(wrongValue));
+  await expect(page.locator(".board-meta")).toContainText("PLAYING");
+  await page
+    .getByLabel("Main navigation")
+    .getByRole("link", { name: "New puzzle" })
+    .click();
+  const { board: replacement } = await openGame(page, request, 2, 1);
+  await page
+    .getByLabel("Main navigation")
+    .getByRole("link", { name: "History", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Unfinished", exact: true }).click();
+  const row = page.locator(`[data-game-id="${board.attemptId}"]`);
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("1 / 1 filled · 100 %");
+  await expect(
+    page.locator(`[data-game-id="${replacement.attemptId}"]`),
+  ).toHaveCount(0);
+  await expect(
+    page
+      .locator(".unfinished-table th")
+      .filter({ hasText: /accuracy|misses/i }),
+  ).toHaveCount(0);
+  await expect(page.getByText("Mean accuracy", { exact: true })).toHaveCount(0);
+  await row.getByRole("button", { name: "Resume game", exact: true }).click();
+  await expect(page).toHaveURL(/\/play$/);
+  await expect(page.locator(".board-meta")).toContainText("SUSPENDED");
+  await expect(
+    page.locator(".cell").nth(cell).locator(".cell-value"),
+  ).toHaveText(String(wrongValue));
+  await page
+    .getByLabel("Main navigation")
+    .getByRole("link", { name: "History", exact: true })
+    .click();
+  await page.reload();
+  await page.getByRole("button", { name: "Unfinished", exact: true }).click();
+  await expect(row).toHaveCount(1);
+  await row.getByRole("button", { name: "Resume game", exact: true }).click();
+  await expect(page).toHaveURL(/\/play$/);
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  await page.locator(".cell").nth(cell).focus();
+  await page.keyboard.press(String(3 - wrongValue));
+  await expect(
+    page.getByRole("dialog", { name: "Well played!" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page
+    .getByLabel("Main navigation")
+    .getByRole("link", { name: "History", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Unfinished", exact: true }).click();
+  await expect(row).toHaveCount(0);
+});
+
+test("puzzle codes preserve starting clues through saves, history and a fresh load", async ({
+  page,
+  request,
+}) => {
+  const { board, headers } = await openGame(page, request, 2, 1);
+  const code = board.shareCode!;
+  const clues = board.givens.filter(Boolean).length;
+  const sharing = page.locator(".play-inspector .puzzle-share");
+  await sharing.locator("summary").click();
+  await expect(sharing.getByRole("textbox")).toHaveValue(code);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await sharing.getByRole("button", { name: "Copy code" }).click();
+  await expect(sharing.getByRole("status")).toHaveText("Code copied.");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(code);
+  await page.getByRole("button", { name: "Save game", exact: true }).click();
+  const saveDialog = page.getByRole("dialog", { name: "Save game" });
+  await saveDialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(saveDialog).not.toBeVisible();
+  await page
+    .getByLabel("Main navigation")
+    .getByRole("link", { name: "New puzzle" })
+    .click();
+  await page.getByRole("button", { name: "Load game", exact: true }).click();
+  const manual = page.locator("li").filter({ hasText: "Manual save" });
+  await expect(manual).toContainText(`Starting clues : ${clues}`);
+  await manual.locator(".puzzle-share summary").click();
+  await expect(manual.getByRole("textbox")).toHaveValue(code);
+  expect(
+    (
+      await request.delete(`/api/v1/saves/${board.attemptId}`, { headers })
+    ).ok(),
+  ).toBe(true);
+  await page.getByRole("link", { name: "Return to saved game" }).click();
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  await expect(page.locator(".board-meta")).toContainText("READY");
+  const cell = board.givens.indexOf(0);
+  await page.locator(".cell").nth(cell).focus();
+  await page.keyboard.press(String(3 - board.givens[1 - cell]));
+  const win = page.getByRole("dialog", { name: "Well played!" });
+  await expect(win).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page
+    .getByLabel("Main navigation")
+    .getByRole("link", { name: "History", exact: true })
+    .click();
+  const result = page.locator(`[data-record-id="${board.attemptId}"]`);
+  const clueColumn = await page
+    .locator("thead th")
+    .filter({ hasText: "Starting clues" })
+    .evaluate((header) => (header as HTMLTableCellElement).cellIndex);
+  await expect(result.getByRole("cell").nth(clueColumn)).toHaveText(
+    String(clues),
+  );
+  await result.locator(".puzzle-share summary").click();
+  await expect(result.getByRole("textbox")).toHaveValue(code);
+  await page
+    .getByLabel("Main navigation")
+    .getByRole("link", { name: "New puzzle" })
+    .click();
+  await page.getByRole("button", { name: "Load game", exact: true }).click();
+  await page.getByLabel("From a puzzle code").fill(code + "x");
+  await page.getByRole("button", { name: "Load code", exact: true }).click();
+  await expect(
+    page.getByText("Invalid puzzle code", { exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("From a puzzle code").fill(code);
+  await page.getByRole("button", { name: "Load code", exact: true }).click();
+  await expect(page).toHaveURL(/\/play$/);
+  await expect(page.locator(".board-meta")).toContainText("READY");
+  await expect(
+    page.locator(".cell").nth(cell).locator(".cell-value"),
+  ).toHaveCount(0);
+  await page.locator(".play-inspector .puzzle-share summary").click();
+  await expect(
+    page.locator(".play-inspector .puzzle-share textarea"),
+  ).toHaveValue(code);
+  expect(
+    await page.evaluate(() => sessionStorage.getItem("tiwanaku.attemptId")),
+  ).not.toBe(board.attemptId);
+});
 
 test("manual and current saves restore the board, notes and player", async ({
   page,
