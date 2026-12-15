@@ -16,7 +16,7 @@ public final class HistoryService {
     public static final int MAX_SOURCE = 4_000_000;
     public record SettingsSnapshot(long revision, LocalSettings settings) { }
     public record Summary(int count, int knownElapsedCount, long elapsedSum, int legacyAccuracyCount,
-                          Double legacyAccuracyMean) { }
+                          Double legacyAccuracyMedian) { }
     public record History(List<HistoryEntry> entries, Summary summary) { }
     public record Archive(int schemaVersion, String checksum, String payload) { }
     public record Payload(LocalSettings settings, List<HistoryEntry> entries) { }
@@ -68,19 +68,21 @@ public final class HistoryService {
                 .filter(entry -> difficulty.isEmpty() || difficulty.equals(
                         entry.puzzleSettings() == null ? "unknown" : entry.puzzleSettings().difficulty()))
                 .sorted(comparator(sort)).toList();
-        long sum = 0, percent = 0;
-        int known = 0, legacy = 0;
+        long sum = 0;
+        int known = 0;
         for (HistoryEntry entry : entries) {
             if (entry.elapsedMillis() != null) {
                 if (entry.elapsedMillis() > 9_007_199_254_740_991L - sum)
                     throw ApiException.conflict("Filtered elapsed sum exceeds the safe numeric range; narrow the filters");
                 sum += entry.elapsedMillis(); known++;
             }
-            if ("legacy-clicks-v1".equals(entry.scoringVersion()) && entry.legacyAccuracy() != null) {
-                percent += entry.legacyAccuracy(); legacy++;
-            }
         }
-        return new History(entries, new Summary(entries.size(), known, sum, legacy, legacy == 0 ? null : (double) percent / legacy));
+        int[] accuracies = entries.stream()
+                .filter(entry -> "legacy-clicks-v1".equals(entry.scoringVersion()) && entry.legacyAccuracy() != null)
+                .mapToInt(HistoryEntry::legacyAccuracy).sorted().toArray();
+        int count = accuracies.length;
+        Double median = count == 0 ? null : (accuracies[(count - 1) / 2] + accuracies[count / 2]) / 2.0;
+        return new History(entries, new Summary(entries.size(), known, sum, count, median));
     }
 
     private boolean matchesAssistance(HistoryEntry entry, String filter) {

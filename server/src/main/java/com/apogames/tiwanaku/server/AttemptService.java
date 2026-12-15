@@ -346,7 +346,7 @@ public final class AttemptService {
 
     public record SavedGame(String id, boolean current, String attemptId, String playerTag, String savedAt,
                             int columns, int rows, String difficulty, boolean assisted,
-                            int initialClueCount, String shareCode) { }
+                            int initialClueCount, String shareCode, Integer filledCells, int editableCells) { }
 
     public record UnfinishedGame(String gameId, String attemptId, String playerTag, long updatedMillis,
                                  Long elapsedMillis, int columns, int rows, String difficulty, String shape,
@@ -536,12 +536,13 @@ public final class AttemptService {
     public List<SavedGame> savedGames() {
         return jdbc.query("""
                 SELECT 'current' AS save_id, TRUE AS is_current, a.attempt_id, a.player_tag, a.updated_at AS saved_at,
-                       p.columns_count, p.rows_count, p.generation_json, p.region_ids, p.givens,
+                       p.columns_count, p.rows_count, p.generation_json, p.region_ids, p.givens, a.values_snapshot,
                        EXISTS(SELECT 1 FROM assisted_games g WHERE g.game_id=COALESCE(a.game_id,a.attempt_id)) AS assisted
                 FROM current_game c JOIN attempts a ON a.attempt_id=c.attempt_id
                 JOIN puzzles p ON p.puzzle_id=a.puzzle_id WHERE a.status <> 'COMPLETED'
                 UNION ALL
                 SELECT s.game_id, FALSE, NULL, s.player_tag, s.saved_at, p.columns_count, p.rows_count, p.generation_json, p.region_ids, p.givens,
+                       s.values_snapshot,
                        EXISTS(SELECT 1 FROM assisted_games g WHERE g.game_id=s.game_id)
                 FROM saved_games s JOIN puzzles p ON p.puzzle_id=s.puzzle_id
                 ORDER BY saved_at DESC
@@ -551,11 +552,20 @@ public final class AttemptService {
             var puzzle = new PuzzleDefinition(TileShape.parse(metadata == null ? null : metadata.shape()),
                     rs.getInt("columns_count"), rs.getInt("rows_count"),
                     intArray(rs.getString("region_ids")), intArray(rs.getString("givens")));
+            int clues = PuzzleCode.clueCount(puzzle);
+            Integer filled;
+            try {
+                filled = filledCells(puzzle.givens(), intArray(rs.getString("values_snapshot")));
+            } catch (org.springframework.dao.DataIntegrityViolationException | IllegalStateException exception) {
+                // An unreadable snapshot must not hide the rest of the save list.
+                filled = null;
+            }
             return new SavedGame(rs.getString("save_id"), rs.getBoolean("is_current"), rs.getString("attempt_id"),
                     rs.getString("player_tag"), rs.getObject("saved_at", java.time.OffsetDateTime.class).toInstant().toString(),
                     rs.getInt("columns_count"), rs.getInt("rows_count"),
                     metadata == null ? null : metadata.difficulty(),
-                    rs.getBoolean("assisted"), PuzzleCode.clueCount(puzzle), PuzzleCode.encode(puzzle, metadata, store));
+                    rs.getBoolean("assisted"), clues, PuzzleCode.encode(puzzle, metadata, store),
+                    filled, puzzle.cellCount() - clues);
         });
     }
 

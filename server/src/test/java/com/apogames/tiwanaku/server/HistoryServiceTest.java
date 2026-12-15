@@ -41,11 +41,11 @@ class HistoryServiceTest {
         var records = history.history("", "", "", "", "date-desc");
         assertEquals(5, records.summary().count());
         assertEquals(11000, records.summary().elapsedSum());
-        assertEquals(70, records.summary().legacyAccuracyMean());
+        assertEquals(75, records.summary().legacyAccuracyMedian());
         var filtered = history.history("", "SMALL", "legacy-clicks-v1", "unknown", "time-asc");
         assertEquals(2, filtered.summary().count());
         assertEquals(2000, filtered.summary().elapsedSum());
-        assertEquals(75, filtered.summary().legacyAccuracyMean());
+        assertEquals(75, filtered.summary().legacyAccuracyMedian());
     }
 
     @Test void genuineLibgdxDesktopXmlAndSafeEntityHandling() throws Exception {
@@ -73,7 +73,9 @@ class HistoryServiceTest {
                     VALUES (?,'3x3',1000,'unrecorded-v0',?)
                     """, UUID.randomUUID().toString(), assisted);
         }
-        assertEquals(1, history.history("", "", "", "unassisted", "date-desc").summary().count());
+        var unassisted = history.history("", "", "", "unassisted", "date-desc").summary();
+        assertEquals(1, unassisted.count());
+        assertNull(unassisted.legacyAccuracyMedian());
         assertEquals(1, history.history("", "", "", "assisted", "date-desc").summary().count());
         var archive = history.exportArchive();
         String source = json.write(archive);
@@ -110,7 +112,7 @@ class HistoryServiceTest {
     }
 
     @Test void exportRoundTripPreservesAllKnownAndUnknownMetadataAndDoesNotMixScoring() {
-        String raw = "SMALL|1000|80;SMALL|2000|60|1793110000000|ABC|10|4";
+        String raw = "SMALL|1000|80;SMALL|2000|61|1793110000000|ABC|10|4";
         var preview = history.preview(raw, "legacy");
         history.importSource(raw, "legacy", preview.fingerprint(), false);
         var progress = GameProgress.initial(0, true);
@@ -129,7 +131,7 @@ class HistoryServiceTest {
         assertEquals(4, before.summary().count());
         assertEquals(3, before.summary().knownElapsedCount());
         assertEquals(6000, before.summary().elapsedSum());
-        assertEquals(70, before.summary().legacyAccuracyMean());
+        assertEquals(70.5, before.summary().legacyAccuracyMedian());
         assertEquals(2, before.summary().legacyAccuracyCount());
         var archive = history.exportArchive();
         String source = json.write(archive);

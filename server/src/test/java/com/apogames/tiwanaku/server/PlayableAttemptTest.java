@@ -256,6 +256,8 @@ class PlayableAttemptTest {
         service.saveGame(id, new SavedGameController.SaveRequest(EDITOR, current().revision(), "ABC"));
         var save = service.savedGames().stream().filter(row -> row.id().equals(id.toString())).findFirst().orElseThrow();
         assertEquals(2, save.initialClueCount());
+        assertEquals(0, save.filledCells());
+        assertEquals(1, save.editableCells());
         assertEquals(code, save.shareCode());
         if (clicks) {
             send("CYCLE_VALUE", 1, 1);

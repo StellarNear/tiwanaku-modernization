@@ -185,7 +185,9 @@ test("unfinished leaderboard resumes a replaced game without exposing accuracy a
       .locator(".unfinished-table th")
       .filter({ hasText: /accuracy|misses/i }),
   ).toHaveCount(0);
-  await expect(page.getByText("Mean accuracy", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Median accuracy", { exact: true })).toHaveCount(
+    0,
+  );
   await row.getByRole("button", { name: "Resume game", exact: true }).click();
   await expect(page).toHaveURL(/\/play$/);
   await expect(page.locator(".board-meta")).toContainText("SUSPENDED");

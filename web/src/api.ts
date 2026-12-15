@@ -265,6 +265,8 @@ export const creationSchema = z
   );
 export const savedGameSchema = z.strictObject({
   initialClueCount: integer.max(240).optional(),
+  filledCells: integer.max(240).nullable().optional(),
+  editableCells: integer.max(240).optional(),
   shareCode: z.string().min(1).max(8192).optional(),
   id: z.union([z.literal("current"), z.uuid()]),
   current: z.boolean(),

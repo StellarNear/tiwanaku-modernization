@@ -511,11 +511,11 @@ onMounted(() => void refresh());
         ><strong>{{ formatElapsed(history.summary.elapsedSum) }}</strong>
       </div>
       <div>
-        <span>{{ t("historyView.meanAccuracy") }}</span
+        <span>{{ t("historyView.medianAccuracy") }}</span
         ><strong>{{
-          history.summary.legacyAccuracyMean === null
+          history.summary.legacyAccuracyMedian === null
             ? "—"
-            : `${history.summary.legacyAccuracyMean.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`
+            : `${history.summary.legacyAccuracyMedian.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`
         }}</strong>
       </div>
     </div>

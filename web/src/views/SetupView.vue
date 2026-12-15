@@ -195,8 +195,24 @@ function pickPlayer(player: string) {
                 · {{ difficultyLabel(save.difficulty) }}</template
               >
               · {{ save.assisted ? t("common.assisted") : t("common.pure") }} ·
-              {{ t("sharing.initialClues") }} :
-              {{ save.initialClueCount ?? "—" }}
+              {{ t("sharing.initialClues") }} : {{ save.initialClueCount ?? "—"
+              }}<template
+                v-if="save.filledCells != null && save.editableCells != null"
+              >
+                ·
+                {{
+                  t("sharing.progress", {
+                    filled: save.filledCells,
+                    total: save.editableCells,
+                    percent:
+                      save.editableCells === 0
+                        ? "—"
+                        : Math.floor(
+                            (save.filledCells * 100) / save.editableCells,
+                          ),
+                  })
+                }}</template
+              >
             </p>
             <PuzzleShare v-if="save.shareCode" :code="save.shareCode" />
           </div>

@@ -103,7 +103,7 @@ export const historySchema = z.strictObject({
     knownElapsedCount: integer,
     elapsedSum: integer,
     legacyAccuracyCount: integer,
-    legacyAccuracyMean: z.number().min(0).max(100).nullable(),
+    legacyAccuracyMedian: z.number().min(0).max(100).nullable(),
   }),
 });
 export const archiveSchema = z.strictObject({
